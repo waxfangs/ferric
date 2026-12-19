@@ -624,7 +624,7 @@ void engine_process(float *l, float *r, int n)
                 click_env *= 1.f - 1.f / (0.012f * (float)RATE);
             }
         }
-        l[i] = ol + ck; r[i] = orr + ck;
+        l[i] = fmaxf(-1.f, fminf(1.f, ol + ck)); r[i] = fmaxf(-1.f, fminf(1.f, orr + ck));   /* the click rides on top: keep it all in range */
         if (or_on) {   /* taping what you hear */
             if (or_w - __atomic_load_n(&or_r, __ATOMIC_ACQUIRE) < OR_N) {
                 unsigned k = (or_w & (OR_N - 1)) * 2;
