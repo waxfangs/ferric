@@ -28,6 +28,7 @@ typedef struct {
     int setup_n, setup_row;
     const char *setup_name[SETUP_MAX];
     char setup_val[SETUP_MAX][40];
+    unsigned char setup_sub[SETUP_MAX];   /* tucked under ADVANCED: drawn indented */
     unsigned char setup_gap[SETUP_MAX];   /* a new group starts above this row */
     const char *setup_help;
     /* the bench */

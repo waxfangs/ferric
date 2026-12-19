@@ -50,6 +50,8 @@ SELECT        TAPE TOOLS:
                 WHAT THE BUTTONS DO
 L1 / R1       tap: jump back / forward (start, zero, loop points, end of tape)
               hold: rewind / wind forward
+Under the meters, one quiet line shows only what's on: FX (and how many pedals),
+WEATHER, the click's tempo, and FREEZE in red. Nothing on: nothing shown.
 
 BENCH  (tape-loop edits on the track chosen on the DECK)
 A             put the track on the bench: it loops on its own (the deck loop, or
@@ -127,8 +129,12 @@ INPUTS        ONE, or TWO: the left input onto the chosen track and the right on
               stereo synth, or a synth and a pedal chain. X undoes both.
 CLICK         a click in your headphones, never recorded: OFF, WHILE ARMED (it
               counts you in and keeps time through the take) or ALWAYS (whenever
-              the tape plays). A lamp on the DECK flashes with it, red on the one.
+              the tape plays). The DECK shows the tempo while it's on.
 TEMPO         the click's speed, 40-240 BPM.
+ADVANCED      the rarely needed settings are folded away: A (or Left/Right) shows or
+              hides them. LATENCY nudges the measured delay (half a millisecond a
+              step), TAPE MOTOR is REAL (wind-up) or INSTANT, LONGEST TAPE is how
+              much room each tape has (5-30 minutes, from the next time FERRIC opens).
 BRING IN A WAV  WAV (8/16/24/32-bit or float) and AIFF files from bring-in/ (and your
               mixdowns and taped output); stereo is mixed to mono, any sample rate:
               Left/Right chooses, A lays it on the track chosen on the DECK from

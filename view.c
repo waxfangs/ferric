@@ -581,18 +581,6 @@ static void deck(const UiState *u)
         else snprintf(b, sizeof(b), "X %s TRACK %d", e->undo_is_redo ? "REDO" : "UNDO", e->undo_track + 1);
         dr_text_r(SCR_W - 12, 101, b, 1, DIM, 1.f);
     }
-    if (e->click) {   /* the beat lamp: it flashes with the click, brighter on the one */
-        static long seen = -1; static double at;
-        if (e->beat_n != seen) { seen = e->beat_n; at = u->t; }
-        float f = (float)(u->t - at);
-        float a = f < 0.12f ? 1.f - f / 0.12f : 0.f;
-        int bx = SCR_W - 18, by = 91;
-        dr_disc(bx, by, 3.5f, DEEP, 1.f);
-        dr_disc(bx, by, 3.f, e->beat_acc ? RED : ACC, .15f + .85f * a);
-        if (GLOW && a > 0.f) dr_glow(bx, by, 8.f, e->beat_acc ? RED : ACC, .3f * a);
-        char bp[16]; snprintf(bp, sizeof(bp), "%.0f", u->bpm);
-        dr_text_r(bx - 7, 88, bp, 1, DIM, 1.f);
-    }
 
     {   /* two VU meters, IN and OUT */
         int mw = (SCR_W - 12 - rx - 10) / 2;
@@ -600,20 +588,16 @@ static void deck(const UiState *u)
         vu(rx + mw + 10, 117, mw - 2, 31, e->out_peak, "OUT");
     }
 
-    /* the rack and the weather at a glance */
-    dr_text(rx, 157, e->fx_pre ? "FX>REC" : "FX", 1, e->fx_pre ? ACC : DIM, 1.f);
-    int any_fx = 0;
-    for (int i = 0; i < NPEDAL; i++) {
-        float lx2 = rx + 46.f + i * 11.f, ly2 = 160.f;
-        any_fx |= u->fx.on[i];
-        if (u->fx.on[i]) { dr_disc(lx2, ly2, 3.f, ACC, 1.f); if (GLOW) dr_glow(lx2, ly2, 6.f, ACC, .25f); }
-        else dr_ring(lx2, ly2, 3.f, FAINT, 1.f);
+    {   /* the rack, the weather and the click, folded into one quiet line */
+        char q[64] = ""; size_t n = 0;
+        int fxn = 0;
+        for (int i = 0; i < NPEDAL; i++) fxn += u->fx.on[i] ? 1 : 0;
+        if (fxn) n += (size_t)snprintf(q + n, sizeof(q) - n, "FX %d%s", fxn, e->fx_pre ? ">REC" : "");
+        if (u->wx && u->wx->on) n += (size_t)snprintf(q + n, sizeof(q) - n, "%sWEATHER", n ? "  " : "");
+        if (e->click) n += (size_t)snprintf(q + n, sizeof(q) - n, "%s%.0f BPM", n ? "  " : "", u->bpm);
+        if (n) dr_text(rx, 157, q, 1, DIM, 1.f);
+        if (u->fx.freeze) dr_text_r(SCR_W - 12, 157, "FREEZE", 1, RED, .7f + .3f * sinf((float)u->t * 4.f));
     }
-    if (u->fx.freeze) dr_text(rx + 46 + 6 * 11, 157, "*", 1, RED, .7f + .3f * sinf((float)u->t * 4.f));
-    (void)any_fx;
-    int won = u->wx && u->wx->on;
-    dr_text_r(SCR_W - 12, 157, won ? "WEATHER ON" : "CALM", 1, won ? ACC : DIM, 1.f);
-    if (won) dr_disc(SCR_W - 12 - dr_text_w("WEATHER ON", 1) - 6.f, 160.f, 2.f, ACC, .6f + .4f * sinf((float)u->t * 1.3f));
 
     if (e->full) dr_text(rx, 171, "THE TAPE IS FULL", 1, RED, 1.f);
     else if (u->latency_guessed) dr_text(rx, 171, "TIP: SETUP > MEASURE LATENCY", 1, DIM, 1.f);
@@ -1147,7 +1131,7 @@ static void setup(const UiState *u)
         if (u->setup_gap[i] && i > top) { dr_hline(26, SCR_W - 27, y - 1, FAINT, .8f); y += 7; }
         if (sel) dr_round(14, y - 4, SCR_W - 28, rh - 1, 4, PANEL, 1.f);
         if (sel) dr_round_line(14, y - 4, SCR_W - 28, rh - 1, 4, col_scale(ACC, .7f), 1.f);
-        dr_text(26, y, u->setup_name[i], 1, sel ? INK : DIM, 1.f);
+        dr_text(u->setup_sub[i] ? 38 : 26, y, u->setup_name[i], 1, sel ? INK : DIM, 1.f);
         char v[48];
         snprintf(v, sizeof(v), sel ? G_LEFT " %s " G_RIGHT : "%s", u->setup_val[i]);
         dr_text_r(SCR_W - 26, y, v, 1, sel ? INK : DIM, 1.f);
@@ -1247,7 +1231,7 @@ static void guide(const UiState *u)
             { "L1/R1", "TAP TO JUMP (START, ZERO, LOOP, END), HOLD TO WIND" },
             { "UP/DOWN", "TRACK LEVEL" },
             { "SELECT", "TAPE TOOLS: MUTE, ZERO, COPY, CUT, PASTE, CLEAR" },
-            { "L2/R2", "BENCH, FX, WEATHER, MIXER, SHELF, SETUP" },
+            { "L2/R2", "BENCH, FX, WEATHER, MIXER, SHELF, SETUP (+ADVANCED)" },
             { "MENU", "BACK TO THE DECK. ON THE DECK: THIS GUIDE" },
             { "SEL+START", "QUICK MODE: A RECORDS, B PLAYS, X UNDOES" },
         };

@@ -501,9 +501,9 @@ static void take_upload(const SendUpload *up)
 }
 
 /* ---------- setup ---------- */
-enum { S_GAIN, S_MONITOR, S_INPUTS, S_RECORD, S_TRIGGER, S_SILENCE, S_CLICK, S_TEMPO, S_LATENCY, S_MEASURE, S_KEEP, S_MOTOR, S_OUTPUT, S_LEVEL, S_LONGEST, S_IMPORT, S_SEND, S_POCKET, S_LOOK, S_GUIDE, S_QUIT, S_COUNT };
+enum { S_GAIN, S_MONITOR, S_INPUTS, S_RECORD, S_TRIGGER, S_SILENCE, S_CLICK, S_TEMPO, S_LATENCY, S_MEASURE, S_KEEP, S_MOTOR, S_OUTPUT, S_LEVEL, S_LONGEST, S_IMPORT, S_SEND, S_POCKET, S_LOOK, S_GUIDE, S_QUIT, S_ADVANCED, S_COUNT };
 static const char *SETUP_NAMES[S_COUNT] = { "INPUT GAIN", "HEAR THE INPUT", "INPUTS", "A ON THE DECK", "SOUND STARTS A TAKE AT", "STOP AFTER SILENCE", "CLICK", "TEMPO", "LATENCY", "MEASURE LATENCY", "ADD-ON TAKES KEEP",
-                                            "TAPE MOTOR", "OUTPUT", "LEVEL", "LONGEST TAPE", "BRING IN A WAV", "SEND OVER WI-FI", "POCKET MODE", "LOOK", "QUICK GUIDE", "QUIT FERRIC" };
+                                            "TAPE MOTOR", "OUTPUT", "LEVEL", "LONGEST TAPE", "BRING IN A WAV", "SEND OVER WI-FI", "POCKET MODE", "LOOK", "QUICK GUIDE", "QUIT FERRIC", "ADVANCED" };
 static const char *SETUP_HELP[S_COUNT] = {
     "HOW LOUD YOUR SYNTH COMES IN. WATCH THE IN METER ON THE DECK: LOUD, BUT NOT RED.",
     "ALWAYS: YOUR SYNTH IS HEARD THROUGH THE BRICK ALL THE TIME. WHILE RECORDING: ONLY DURING A TAKE. OFF: IF YOU HEAR IT ANOTHER WAY (A MIXER).",
@@ -511,7 +511,7 @@ static const char *SETUP_HELP[S_COUNT] = {
     "ARMS: A GETS THE TRACK READY AND THE TAPE WAITS. PLAY AND IT RECORDS FROM YOUR FIRST NOTE. A OR B ENDS THE TAKE AND THE TAPE GOES BACK TO ITS START, SO B PLAYS IT. RECORDS NOW: A STARTS RECORDING STRAIGHT AWAY.",
     "HOW LOUD THE FIRST SOUND HAS TO BE TO START AN ARMED TAKE. PLAY QUIETLY AND WATCH THE IN METER BELOW: SET THIS JUST ABOVE THE HISS WHEN NOTHING PLAYS.",
     "A TAKE STARTED BY A SOUND ENDS BY ITSELF AFTER THIS LONG WITH NOTHING PLAYED, AND THE QUIET TAIL IS TRIMMED OFF. NEVER: ONLY A OR B ENDS IT (BEST FOR SLOW DRONES AND LONG GAPS).",
-    "A CLICK IN YOUR HEADPHONES TO PLAY TO, NEVER RECORDED. WHILE ARMED: IT COUNTS YOU IN AND KEEPS TIME THROUGH THE TAKE. ALWAYS: WHENEVER THE TAPE PLAYS TOO. THE BEAT LAMP ON THE DECK FLASHES WITH IT.",
+    "A CLICK IN YOUR HEADPHONES TO PLAY TO, NEVER RECORDED. WHILE ARMED: IT COUNTS YOU IN AND KEEPS TIME THROUGH THE TAKE. ALWAYS: WHENEVER THE TAPE PLAYS TOO. THE DECK SHOWS THE TEMPO WHILE IT IS ON.",
     "HOW FAST THE CLICK GOES, IN BEATS A MINUTE. HOLD LEFT/RIGHT TO MOVE QUICKLY.",
     "HOW LONG SOUND TAKES TO GO OUT AND COME BACK IN. TAKES ARE MOVED BACK BY THIS MUCH SO THEY LINE UP. LEFT/RIGHT NUDGES IT IF TAKES FEEL EARLY OR LATE.",
     "PATCH A CABLE FROM THE ADAPTER'S OUTPUT TO ITS INPUT, TURN THE VOLUME UP, THEN PRESS A. FERRIC CLICKS SIX TIMES AND LISTENS FOR THEM, SO TAKES LAND EXACTLY IN TIME. ONCE IS ENOUGH.",
@@ -526,15 +526,25 @@ static const char *SETUP_HELP[S_COUNT] = {
     "HOW FERRIC LOOKS: PORTA ONE (CHARCOAL), PORTASTUDIO (CREAM), CYANOTYPE (BLUEPRINT BLUE) OR OXIDE (AMBER GLOW). LEFT/RIGHT CHANGES IT AT ONCE AND FERRIC REMEMBERS.",
     "PRESS A FOR THE ONE-PAGE GUIDE TO THE BUTTONS.",
     "PRESS A TWICE TO CLOSE FERRIC. YOUR TAPE IS SAVED FIRST. (HOLDING MENU FOR A SECOND DOES THE SAME.)",
+    "PRESS A (OR LEFT/RIGHT) TO SHOW OR HIDE THE RARELY NEEDED SETTINGS: LATENCY, TAPE MOTOR AND LONGEST TAPE.",
 };
 static int setup_row = S_INPUTS, setup_pos;   /* setup_row: which setting; setup_pos: where it sits on the screen */
 /* grouped: recording, timing, the tape, the sound out, FERRIC itself */
 static const int SETUP_ORDER[S_COUNT] = { S_INPUTS, S_GAIN, S_MONITOR, S_RECORD, S_TRIGGER, S_SILENCE,
-                                          S_CLICK, S_TEMPO, S_LATENCY, S_MEASURE,
-                                          S_KEEP, S_MOTOR, S_LONGEST, S_IMPORT, S_SEND,
+                                          S_CLICK, S_TEMPO, S_MEASURE,
+                                          S_KEEP, S_IMPORT, S_SEND, S_ADVANCED, S_LATENCY, S_MOTOR, S_LONGEST,
                                           S_OUTPUT, S_LEVEL,
                                           S_POCKET, S_LOOK, S_GUIDE, S_QUIT };
-static int setup_gap_before(int pos) { int r = SETUP_ORDER[pos]; return pos > 0 && (r == S_CLICK || r == S_KEEP || r == S_OUTPUT || r == S_POCKET); }
+/* the rarely used settings stay folded away behind ADVANCED until you open it */
+static int adv_open;
+static int setup_is_adv(int r) { return r == S_LATENCY || r == S_MOTOR || r == S_LONGEST; }
+static int setup_vis[S_COUNT], setup_nvis;   /* the rows on show, in order (indexes into SETUP_ORDER) */
+static void setup_rebuild(void)
+{
+    setup_nvis = 0;
+    for (int i = 0; i < S_COUNT; i++) if (adv_open || !setup_is_adv(SETUP_ORDER[i])) setup_vis[setup_nvis++] = i;
+}
+static int setup_gap_before(int pos) { int r = SETUP_ORDER[setup_vis[pos]]; return pos > 0 && (r == S_CLICK || r == S_KEEP || r == S_OUTPUT || r == S_POCKET); }
 static long cur_latency;
 static char wavs[64][64];
 static int nwavs, wav_sel;
@@ -566,6 +576,7 @@ static void setup_value(int i, char *o, int n)
     case S_SEND: snprintf(o, (size_t)n, "PRESS A"); break;
     case S_POCKET: snprintf(o, (size_t)n, "PRESS A"); break;
     case S_LOOK: snprintf(o, (size_t)n, "%s", LOOK_NAMES[look]); break;
+    case S_ADVANCED: snprintf(o, (size_t)n, "%s", adv_open ? "SHOWN" : "HIDDEN"); break;
     case S_GUIDE: snprintf(o, (size_t)n, "PRESS A"); break;
     case S_QUIT: snprintf(o, (size_t)n, "PRESS A"); break;
     }
@@ -607,6 +618,7 @@ static void setup_change(int dir)
     } break;
     case S_LEVEL: level_db = fminf(6.f, fmaxf(-30.f, level_db + dir)); engine_set_level(level_db); break;
     case S_LOOK: look = (look + NLOOKS + dir) % NLOOKS; view_set_look(look); break;
+    case S_ADVANCED: adv_open = !adv_open; setup_rebuild(); break;
     case S_LONGEST: max_minutes = max_minutes + dir * 5; if (max_minutes < 5) max_minutes = 5; if (max_minutes > 30) max_minutes = 30; say("THE NEXT TIME FERRIC OPENS"); break;
     case S_IMPORT: scan_wavs(); if (nwavs) wav_sel = (wav_sel + (dir > 0 ? 1 : nwavs - 1)) % nwavs; break;
     }
@@ -1303,11 +1315,12 @@ static void tab_press(int b, double now)
     } break;
     case TAB_SETUP:
         switch (b) {
-        case B_UP: setup_pos = (setup_pos + S_COUNT - 1) % S_COUNT; setup_row = SETUP_ORDER[setup_pos]; break;
-        case B_DOWN: setup_pos = (setup_pos + 1) % S_COUNT; setup_row = SETUP_ORDER[setup_pos]; break;
+        case B_UP: setup_pos = (setup_pos + setup_nvis - 1) % setup_nvis; setup_row = SETUP_ORDER[setup_vis[setup_pos]]; break;
+        case B_DOWN: setup_pos = (setup_pos + 1) % setup_nvis; setup_row = SETUP_ORDER[setup_vis[setup_pos]]; break;
         case B_LEFT: case B_RIGHT: if (setup_row != S_MEASURE && setup_row != S_GUIDE && setup_row != S_QUIT && setup_row != S_SEND) setup_change(b == B_RIGHT ? 1 : -1); break;
         case B_A:
             if (setup_row == S_MEASURE) { engine_set_monitor(MON_OFF); engine_calibrate(); say("LISTENING FOR THE CLICKS..."); }
+            if (setup_row == S_ADVANCED) setup_change(1);
             if (setup_row == S_GUIDE) { guide_open = 1; guide_page = 0; }
             if (setup_row == S_SEND) send_begin();
             if (setup_row == S_QUIT) ask(C_QUIT, B_A, "CLOSE FERRIC? A AGAIN (YOUR TAPE IS SAVED)");
@@ -1569,6 +1582,7 @@ int app_quick(void) { return quick; }   /* for the tests */
 
 int main(int argc, char **argv)
 {
+    setup_rebuild();
     (void)argc; (void)argv;
     signal(SIGTERM, on_signal);
     signal(SIGINT, on_signal);
@@ -1744,10 +1758,12 @@ int main(int argc, char **argv)
         u.tape = &cur;
         u.shelf = shelf_list; u.shelf_n = shelf_n; u.shelf_sel = shelf_sel;
         u.pan_mode = held[B_Y];
-        u.setup_n = S_COUNT; u.setup_row = setup_pos;
-        for (int i = 0; i < S_COUNT; i++) {
-            u.setup_name[i] = SETUP_NAMES[SETUP_ORDER[i]];
-            setup_value(SETUP_ORDER[i], u.setup_val[i], sizeof(u.setup_val[i]));
+        u.setup_n = setup_nvis; u.setup_row = setup_pos;
+        for (int i = 0; i < setup_nvis; i++) {
+            int r = SETUP_ORDER[setup_vis[i]];
+            u.setup_name[i] = SETUP_NAMES[r];
+            setup_value(r, u.setup_val[i], sizeof(u.setup_val[i]));
+            u.setup_sub[i] = (unsigned char)setup_is_adv(r);
             u.setup_gap[i] = (unsigned char)setup_gap_before(i);
         }
         u.setup_help = SETUP_HELP[setup_row];

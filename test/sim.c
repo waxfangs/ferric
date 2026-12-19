@@ -696,7 +696,9 @@ int main(int argc, char **argv)
         engine_set_click(1, 96.f); u.bpm = 96.f; u.zero_pos = 1.5 * SR;
         engine_set_pair(1); u.pair_in = 1; engine_arm(2);
         run_cap(SR / 50, NULL);
+        u.fx.on[PD_ECHO] = u.fx.on[PD_SAT] = 1; u.fx.freeze = 1;   /* so the deck's one quiet status line shows */
         u.tab = TAB_DECK; shot(shots, "1b-deck-pair-armed", &u, fb);
+        u.fx.on[PD_ECHO] = u.fx.on[PD_SAT] = 0; u.fx.freeze = 0;
         engine_arm(-1); engine_set_pair(0); u.pair_in = 0; engine_set_click(0, 96.f); u.zero_pos = -1;
         engine_locate(3.1 * SR); engine_play(); run(0.3);
     }

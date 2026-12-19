@@ -616,9 +616,6 @@ static const Step RUN5[] = {
     { 17.4, K_SHOT, 0, 0, "56-back-in-full", NULL, NULL },
     { 17.8, K_TAP, L_L2, 0, NULL, NULL, NULL },
     { 18.0, K_TAP, L_DOWN, 0, NULL, NULL, NULL },
-    { 18.1, K_TAP, L_DOWN, 0, NULL, NULL, NULL },
-    { 18.2, K_TAP, L_DOWN, 0, NULL, NULL, NULL },
-    { 18.3, K_TAP, L_DOWN, 0, NULL, NULL, NULL },
     { 18.4, K_TAP, L_DOWN, 0, NULL, NULL, NULL },
     { 18.5, K_TAP, L_DOWN, 0, NULL, NULL, NULL },
     { 18.6, K_TAP, L_DOWN, 0, NULL, NULL, NULL },
@@ -664,8 +661,8 @@ static const Step RUN1[] = {
     { 1.9, K_TAP, L_DOWN, 0, NULL, NULL },
     { 2.0, K_CABLE, 1, 0, NULL, NULL },
     { 2.05, K_TAP, L_DOWN, 0, NULL, NULL }, { 2.15, K_TAP, L_DOWN, 0, NULL, NULL }, { 2.25, K_TAP, L_DOWN, 0, NULL, NULL },
-    { 2.35, K_TAP, L_DOWN, 0, NULL, NULL }, { 2.45, K_TAP, L_DOWN, 0, NULL, NULL },
-    { 2.6, K_TAP, L_A, 0, NULL, NULL },                  /* measure (the tenth row) */
+    { 2.35, K_TAP, L_DOWN, 0, NULL, NULL },
+    { 2.6, K_TAP, L_A, 0, NULL, NULL },                  /* measure (the ninth row) */
     { 3.0, K_SHOT, 0, 0, "03-measuring", NULL },
     { 6.0, K_CHECK, 0, 0, NULL, c_cal },
     { 6.1, K_SHOT, 0, 0, "04-measured", NULL },
@@ -810,8 +807,7 @@ static const Step RUN1[] = {
     { 76.6, K_TAP, L_RIGHT, 0, NULL, NULL }, { 76.8, K_TAP, L_RIGHT, 0, NULL, NULL },   /* track 4 */
     { 76.95, K_TAP, L_L1, 0, NULL, NULL }, { 77.1, K_TAP, L_L1, 0, NULL, NULL },   /* back to the start */
     { 77.2, K_TABS, 6, 0, NULL, NULL },                  /* SETUP */
-    { 77.8, K_TAP, L_DOWN, 0, NULL, NULL }, { 77.95, K_TAP, L_DOWN, 0, NULL, NULL }, { 78.1, K_TAP, L_DOWN, 0, NULL, NULL },
-    { 78.25, K_TAP, L_DOWN, 0, NULL, NULL },                /* BRING IN A WAV (the tape group) */
+    { 77.8, K_TAP, L_DOWN, 0, NULL, NULL }, { 77.95, K_TAP, L_DOWN, 0, NULL, NULL },   /* BRING IN A WAV (the tape group) */
     { 78.8, K_SHOT, 0, 0, "21-setup-bring-in", NULL },
     { 79.0, K_TAP, L_A, 0, NULL, NULL },                 /* bring it in */
     { 79.5, K_CHECK, 0, 0, NULL, c_imported },
@@ -838,7 +834,8 @@ static const Step RUN1[] = {
     { 86.05, K_TAP, L_B, 0, NULL, NULL },                /* B closes it */
     { 86.12, K_CHECK, 0, 0, NULL, c_send_closed },
     { 86.15, K_TAP, L_DOWN, 0, NULL, NULL }, { 86.25, K_TAP, L_DOWN, 0, NULL, NULL },
-    { 86.35, K_TAP, L_DOWN, 0, NULL, NULL },             /* POCKET MODE (past OUTPUT and LEVEL) */
+    { 86.3, K_TAP, L_DOWN, 0, NULL, NULL },
+    { 86.35, K_TAP, L_DOWN, 0, NULL, NULL },             /* POCKET MODE (past ADVANCED, OUTPUT and LEVEL) */
     { 86.55, K_TAP, L_A, 0, NULL, NULL },
     { 86.9, K_SHOT, 0, 0, "25-pocket", NULL },
     { 87.0, K_TAP, L_B, 0, NULL, NULL },
@@ -878,10 +875,16 @@ static const Step RUN1[] = {
     { 95.7, K_TAP, L_RIGHT, 0, NULL, NULL },             /* all the way round: back where it began */
     { 95.9, K_TAP, L_RIGHT, 0, NULL, NULL }, { 96.0, K_SHOT, 0, 0, "32d-look-one-on", NULL },   /* ...and one more: this one is kept */
     { 96.2, K_CHECK, 0, 0, NULL, c_look_changed },
-    { 96.3, K_TAP, L_DOWN, 0, NULL, NULL }, { 96.45, K_TAP, L_DOWN, 0, NULL, NULL },   /* QUIT FERRIC (past QUICK GUIDE) */
-    { 96.6, K_TAP, L_A, 0, NULL, NULL },
-    { 96.8, K_SHOT, 0, 0, "26-quit", NULL },
-    { 97.0, K_TAP, L_A, 0, NULL, NULL },                 /* yes: it closes, saving first */
+    { 96.4, K_TAP, L_UP, 0, NULL, NULL }, { 96.5, K_TAP, L_UP, 0, NULL, NULL }, { 96.6, K_TAP, L_UP, 0, NULL, NULL }, { 96.7, K_TAP, L_UP, 0, NULL, NULL },   /* ADVANCED */
+    { 96.8, K_TAP, L_A, 0, NULL, NULL },                 /* opens: LATENCY, TAPE MOTOR, LONGEST TAPE */
+    { 96.9, K_TAP, L_DOWN, 0, NULL, NULL }, { 96.95, K_SHOT, 0, 0, "33-setup-advanced", NULL }, { 97.0, K_TAP, L_UP, 0, NULL, NULL },
+    { 97.05, K_TAP, L_A, 0, NULL, NULL },                /* folds away again */
+    { 97.1, K_TAP, L_DOWN, 0, NULL, NULL }, { 97.15, K_TAP, L_DOWN, 0, NULL, NULL }, { 97.2, K_TAP, L_DOWN, 0, NULL, NULL },
+    { 97.25, K_TAP, L_DOWN, 0, NULL, NULL },             /* back on LOOK */
+    { 97.3, K_TAP, L_DOWN, 0, NULL, NULL }, { 97.45, K_TAP, L_DOWN, 0, NULL, NULL },   /* QUIT FERRIC (past QUICK GUIDE) */
+    { 97.6, K_TAP, L_A, 0, NULL, NULL },
+    { 97.8, K_SHOT, 0, 0, "26-quit", NULL },
+    { 98.0, K_TAP, L_A, 0, NULL, NULL },                 /* yes: it closes, saving first */
     { 104.0, K_QUIT, 0, 0, NULL, NULL },
 };
 
