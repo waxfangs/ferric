@@ -61,6 +61,7 @@ static Weather wx;
 static int wx_row;
 static int pocket;             /* the screen dark, the buttons locked (L1 + R1 wakes it) */
 static int shelf_sort;         /* 0 newest first, 1 last played first */
+static int look;               /* SETUP > LOOK: which of the four looks (see view.c) */
 
 static void trim_ws(char *s)
 {
@@ -100,6 +101,8 @@ static void load_config(void)
 
 static void load_state(void)
 {
+    look = view_default_look();
+    view_set_look(look);
     FILE *f = fopen("state.txt", "r");
     if (!f) return;
     char k[32], v[96];
@@ -127,6 +130,7 @@ static void load_state(void)
         else if (!strcmp(k, "seen_guide")) seen_guide = atoi(v);
         else if (!strcmp(k, "fx_pre")) fx_pre = atoi(v);
         else if (!strcmp(k, "shelf_sort")) shelf_sort = atoi(v) ? 1 : 0;
+        else if (!strcmp(k, "look")) look = atoi(v);
         else if (!strcmp(k, "weather")) wx.on = atoi(v);
         else if (!strncmp(k, "wx", 2) && k[2] >= '1' && k[2] <= '0' + NWX) wx.amt[k[2] - '1'] = fminf(1.f, fmaxf(0.f, (float)atof(v)));
         else if (!strncmp(k, "fx", 2) && k[2] >= '1' && k[2] <= '0' + NPEDAL) {
@@ -138,6 +142,8 @@ static void load_state(void)
     tab = TAB_DECK;   /* always open on the deck */
     if (sel < 0 || sel >= NTRK) sel = 0;
     if (monitor < 0 || monitor > MON_OFF) monitor = MON_ALWAYS;
+    if (look < 0 || look >= NLOOKS) look = view_default_look();
+    view_set_look(look);
 }
 
 static void save_state(void)
@@ -148,7 +154,7 @@ static void save_state(void)
                "cal_frames %ld\ncal_cushion %ld\ntrim %ld\nlongest %d\nseen_guide %d\n",
             tab, sel, tape_id, in_gain_db, level_db, add_keep, monitor, motor, rec_mode, cal_frames, cal_cushion, trim, max_minutes, seen_guide);
     if (out_key[0]) fprintf(f, "output %s\n", out_key);
-    fprintf(f, "fx_pre %d\nshelf_sort %d\n", fx_pre, shelf_sort);
+    fprintf(f, "fx_pre %d\nshelf_sort %d\nlook %d\n", fx_pre, shelf_sort, look);
     fprintf(f, "rec_wait %d\ntrigger %.0f\nsilence %.0f\n", rec_wait, trig_db, silence_s);
     fprintf(f, "pair %d\nclick %d\nbpm %.0f\n", pair_in, click_mode, bpm);
     for (int i = 0; i < NPEDAL; i++) fprintf(f, "fx%d %d:%.3f:%.3f\n", i + 1, fxp.on[i], fxp.k1[i], fxp.k2[i]);
@@ -341,9 +347,9 @@ static void load_pad(void)
 }
 
 /* ---------- setup ---------- */
-enum { S_GAIN, S_MONITOR, S_INPUTS, S_RECORD, S_TRIGGER, S_SILENCE, S_CLICK, S_TEMPO, S_LATENCY, S_MEASURE, S_KEEP, S_MOTOR, S_OUTPUT, S_LEVEL, S_LONGEST, S_IMPORT, S_POCKET, S_GUIDE, S_QUIT, S_COUNT };
+enum { S_GAIN, S_MONITOR, S_INPUTS, S_RECORD, S_TRIGGER, S_SILENCE, S_CLICK, S_TEMPO, S_LATENCY, S_MEASURE, S_KEEP, S_MOTOR, S_OUTPUT, S_LEVEL, S_LONGEST, S_IMPORT, S_POCKET, S_LOOK, S_GUIDE, S_QUIT, S_COUNT };
 static const char *SETUP_NAMES[S_COUNT] = { "INPUT GAIN", "HEAR THE INPUT", "INPUTS", "A ON THE DECK", "SOUND STARTS A TAKE AT", "STOP AFTER SILENCE", "CLICK", "TEMPO", "LATENCY", "MEASURE LATENCY", "ADD-ON TAKES KEEP",
-                                            "TAPE MOTOR", "OUTPUT", "LEVEL", "LONGEST TAPE", "BRING IN A WAV", "POCKET MODE", "QUICK GUIDE", "QUIT FERRIC" };
+                                            "TAPE MOTOR", "OUTPUT", "LEVEL", "LONGEST TAPE", "BRING IN A WAV", "POCKET MODE", "LOOK", "QUICK GUIDE", "QUIT FERRIC" };
 static const char *SETUP_HELP[S_COUNT] = {
     "HOW LOUD YOUR SYNTH COMES IN. WATCH THE IN METER ON THE DECK: LOUD, BUT NOT RED.",
     "ALWAYS: YOUR SYNTH IS HEARD THROUGH THE BRICK ALL THE TIME. WHILE RECORDING: ONLY DURING A TAKE. OFF: IF YOU HEAR IT ANOTHER WAY (A MIXER).",
@@ -362,6 +368,7 @@ static const char *SETUP_HELP[S_COUNT] = {
     "HOW MUCH ROOM EACH TAPE HAS. LONGER TAPES USE MORE MEMORY. TAKES EFFECT THE NEXT TIME FERRIC OPENS.",
     "PUT 16-BIT WAVS IN THE BRING-IN FOLDER (YOUR TAPED OUTPUT AND MIXDOWNS ARE LISTED TOO). LEFT/RIGHT CHOOSES ONE, A LAYS IT ON THE TRACK CHOSEN ON THE DECK, FROM WHERE THE TAPE IS. X ON THE DECK UNDOES IT.",
     "PRESS A: THE SCREEN GOES DARK AND THE BUTTONS LOCK, SO A LONG TAKE IN A BAG OR POCKET IS SAFE. EVERYTHING KEEPS RUNNING. HOLD L1 + R1 TOGETHER TO WAKE IT.",
+    "HOW FERRIC LOOKS: PORTA ONE (CHARCOAL), PORTASTUDIO (CREAM), CYANOTYPE (BLUEPRINT BLUE) OR OXIDE (AMBER GLOW). LEFT/RIGHT CHANGES IT AT ONCE AND FERRIC REMEMBERS.",
     "PRESS A FOR THE ONE-PAGE GUIDE TO THE BUTTONS.",
     "PRESS A TWICE TO CLOSE FERRIC. YOUR TAPE IS SAVED FIRST. (HOLDING MENU FOR A SECOND DOES THE SAME.)",
 };
@@ -371,7 +378,7 @@ static const int SETUP_ORDER[S_COUNT] = { S_INPUTS, S_GAIN, S_MONITOR, S_RECORD,
                                           S_CLICK, S_TEMPO, S_LATENCY, S_MEASURE,
                                           S_KEEP, S_MOTOR, S_LONGEST, S_IMPORT,
                                           S_OUTPUT, S_LEVEL,
-                                          S_POCKET, S_GUIDE, S_QUIT };
+                                          S_POCKET, S_LOOK, S_GUIDE, S_QUIT };
 static int setup_gap_before(int pos) { int r = SETUP_ORDER[pos]; return pos > 0 && (r == S_CLICK || r == S_KEEP || r == S_OUTPUT || r == S_POCKET); }
 static long cur_latency;
 static char wavs[64][64];
@@ -402,6 +409,7 @@ static void setup_value(int i, char *o, int n)
     case S_LONGEST: snprintf(o, (size_t)n, "%d MIN", max_minutes); break;
     case S_IMPORT: snprintf(o, (size_t)n, "%.38s", nwavs ? strchr(wavs[wav_sel], '/') + 1 : "NONE FOUND"); break;
     case S_POCKET: snprintf(o, (size_t)n, "PRESS A"); break;
+    case S_LOOK: snprintf(o, (size_t)n, "%s", LOOK_NAMES[look]); break;
     case S_GUIDE: snprintf(o, (size_t)n, "PRESS A"); break;
     case S_QUIT: snprintf(o, (size_t)n, "PRESS A"); break;
     }
@@ -442,6 +450,7 @@ static void setup_change(int dir)
         }
     } break;
     case S_LEVEL: level_db = fminf(6.f, fmaxf(-30.f, level_db + dir)); engine_set_level(level_db); break;
+    case S_LOOK: look = (look + NLOOKS + dir) % NLOOKS; view_set_look(look); break;
     case S_LONGEST: max_minutes = max_minutes + dir * 5; if (max_minutes < 5) max_minutes = 5; if (max_minutes > 30) max_minutes = 30; say("THE NEXT TIME FERRIC OPENS"); break;
     case S_IMPORT: scan_wavs(); if (nwavs) wav_sel = (wav_sel + (dir > 0 ? 1 : nwavs - 1)) % nwavs; break;
     }

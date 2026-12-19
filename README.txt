@@ -134,6 +134,9 @@ BRING IN A WAV  16-bit WAVs from bring-in/ (and your mixdowns and taped output):
               where the tape is. X on the DECK undoes it.
 POCKET MODE   A: the screen goes dark and the buttons lock; everything keeps
               running. Hold L1 + R1 together to wake it.
+LOOK          how FERRIC looks: PORTA ONE (charcoal), PORTASTUDIO (cream),
+              CYANOTYPE (blueprint blue) or OXIDE (amber glow). Left/Right changes
+              it at once; FERRIC remembers.
 
 SAVING
 A blank tape you never record on doesn't clutter the shelf. Tapes save themselves whenever the tape stops, and every 45 seconds while it

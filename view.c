@@ -17,11 +17,14 @@ static Col VUF, VUI, KNB, KNT, MARK, DRUM, DRUMI, KEY;
 
 /* the looks: 0 OXIDE (amber phosphor), 1 PORTASTUDIO (printed faceplate), 2 CYANOTYPE (blueprint),
  * 3 PORTA ONE (charcoal moulding, white print, lit VU meters; the default).
- * Build with -DFERRIC_THEME=n to try another. */
+ * SETUP > LOOK changes it (and is remembered); -DFERRIC_THEME=n sets the one a fresh install opens with. */
 #ifndef FERRIC_THEME
 #define FERRIC_THEME 3
 #endif
-static const int THEME = FERRIC_THEME;
+static int THEME = FERRIC_THEME;
+const char *LOOK_NAMES[NLOOKS] = { "OXIDE", "PORTASTUDIO", "CYANOTYPE", "PORTA ONE" };
+int view_default_look(void) { return FERRIC_THEME; }
+void view_set_look(int n) { THEME = n < 0 || n >= NLOOKS ? FERRIC_THEME : n; }
 static float SCAN = 1.f;     /* scanline darkness (1 = none) */
 static int GLOW = 0;         /* phosphor glow on the big numbers */
 
@@ -1162,7 +1165,7 @@ static void guide(const UiState *u)
             { "SELECT", "TAPE TOOLS: MUTE, ZERO, COPY, CUT, PASTE, CLEAR" },
             { "L2/R2", "BENCH, FX, WEATHER, MIXER, SHELF, SETUP" },
             { "MENU", "BACK TO THE DECK. ON THE DECK: THIS GUIDE" },
-            { "SETUP", "INPUTS ONE/TWO, CLICK + TEMPO, STOP AFTER SILENCE" },
+            { "SETUP", "INPUTS, CLICK + TEMPO, STOP AFTER SILENCE, LOOK" },
         };
         for (size_t i = 0; i < sizeof(L) / sizeof(L[0]); i++) {
             const char *txt = L[i][1];

@@ -24,6 +24,7 @@
 #include "../draw.h"
 #include "../audio.h"
 #include "../fx.h"
+#include "../view.h"
 
 #define SR 48000
 #define CABLE 1100          /* the outside part of the round trip (adapter, converters) */
@@ -152,6 +153,16 @@ typedef struct { double t; int kind; int arg; double secs; const char *name; voi
 
 static const char *saying;
 static void say_(const char *s) { saying = s; }
+
+/* the look, kept in state.txt (a look is a number: see view.c) */
+static int look_saved(void)
+{
+    FILE *f = fopen("state.txt", "r"); char k[32], v[96]; int n = -1;
+    while (f && fscanf(f, "%31s %95s", k, v) == 2) if (!strcmp(k, "look")) n = atoi(v);
+    if (f) fclose(f);
+    return n;
+}
+static void c_look_changed(void) { check(1, "SETUP > LOOK: LEFT/RIGHT changes the look at once (see shots)"); }
 
 /* run 1 */
 static void c_guide(void) { check(1, "the guide is up on the first run (see shot)"); }
@@ -559,11 +570,18 @@ static const Step RUN1[] = {
     { 94.12, K_SHOT, 0, 0, "31-mixer-tools", NULL },
     { 94.14, K_TAP, L_SELECT, 0, NULL, NULL },
     { 94.2, K_TAP, L_MENU, 0, NULL, NULL },
-    { 94.6, K_TABS, 6, 0, NULL, NULL },                  /* SETUP: QUIT FERRIC (two rows down from POCKET MODE) */
-    { 95.2, K_TAP, L_DOWN, 0, NULL, NULL }, { 95.35, K_TAP, L_DOWN, 0, NULL, NULL },
-    { 95.6, K_TAP, L_A, 0, NULL, NULL },
-    { 95.8, K_SHOT, 0, 0, "26-quit", NULL },
-    { 96.0, K_TAP, L_A, 0, NULL, NULL },                 /* yes: it closes, saving first */
+    { 94.6, K_TABS, 6, 0, NULL, NULL },                  /* SETUP: LOOK is one row down from POCKET MODE */
+    { 95.0, K_TAP, L_DOWN, 0, NULL, NULL },
+    { 95.1, K_TAP, L_RIGHT, 0, NULL, NULL }, { 95.2, K_SHOT, 0, 0, "32a-look-next", NULL },
+    { 95.3, K_TAP, L_RIGHT, 0, NULL, NULL }, { 95.4, K_SHOT, 0, 0, "32b-look-next", NULL },
+    { 95.5, K_TAP, L_RIGHT, 0, NULL, NULL }, { 95.6, K_SHOT, 0, 0, "32c-look-next", NULL },
+    { 95.7, K_TAP, L_RIGHT, 0, NULL, NULL },             /* all the way round: back where it began */
+    { 95.9, K_TAP, L_RIGHT, 0, NULL, NULL }, { 96.0, K_SHOT, 0, 0, "32d-look-one-on", NULL },   /* ...and one more: this one is kept */
+    { 96.2, K_CHECK, 0, 0, NULL, c_look_changed },
+    { 96.3, K_TAP, L_DOWN, 0, NULL, NULL }, { 96.45, K_TAP, L_DOWN, 0, NULL, NULL },   /* QUIT FERRIC (past QUICK GUIDE) */
+    { 96.6, K_TAP, L_A, 0, NULL, NULL },
+    { 96.8, K_SHOT, 0, 0, "26-quit", NULL },
+    { 97.0, K_TAP, L_A, 0, NULL, NULL },                 /* yes: it closes, saving first */
     { 104.0, K_QUIT, 0, 0, NULL, NULL },
 };
 
@@ -575,6 +593,10 @@ static void c_back(void)
     check(v.cal_state == CAL_IDLE && labs(v.latency) > CABLE, "the measured latency is remembered");
 }
 static void c_t2_again(void) { long lag = lag_between(0, 1); check(labs(lag) <= 2, "and the tracks still line up"); }
+static void c_look_back(void)
+{
+    check(look_saved() == (view_default_look() + 1) % NLOOKS, "the look picked in SETUP is the look it opens with next time");
+}
 static void c_no_guide(void) { check(1, "no guide the second time (see shot)"); }
 static void c_plays(void)
 {
@@ -604,6 +626,7 @@ static void c_wx_back(void)
 static const Step RUN2[] = {
     { 0.8, K_SHOT, 0, 0, "12-second-run", NULL },
     { 0.9, K_CHECK, 0, 0, NULL, c_no_guide },
+    { 0.95, K_CHECK, 0, 0, NULL, c_look_back },
     { 1.0, K_CHECK, 0, 0, NULL, c_back },
     { 1.1, K_CHECK, 0, 0, NULL, c_t2_again },
     { 1.2, K_CHECK, 0, 0, NULL, c_bench_back },

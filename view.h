@@ -68,6 +68,11 @@ typedef struct {
     const char *dmenu_items[8];
 } UiState;
 
+#define NLOOKS 4
+extern const char *LOOK_NAMES[NLOOKS];     /* 0 OXIDE, 1 PORTASTUDIO, 2 CYANOTYPE, 3 PORTA ONE */
+int view_default_look(void);               /* the one a fresh install opens with */
+void view_set_look(int n);
+
 void view_draw(uint32_t *fb, const UiState *u);
 void view_splash(uint32_t *fb, float a);
 void view_pocket(uint32_t *fb, const UiState *u);   /* pocket mode: nearly black */
