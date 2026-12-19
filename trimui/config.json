@@ -1,0 +1,6 @@
+{
+    "label": "FERRIC",
+    "icon": "icon.png",
+    "launch": "launch.sh",
+    "description": "A four track tape recorder: record your synth, loop anything, keep every tape"
+}

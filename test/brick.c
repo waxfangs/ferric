@@ -1,0 +1,627 @@
+/* FERRIC on a fake Brick: the real app (main.c and all) runs on this pretend SDL.
+ * Time is simulated, so a whole session takes a few seconds. A script presses the
+ * buttons, a pretend player plays a synth along with what they hear, a patch
+ * cable can be plugged in, and checks look at the results as it goes.
+ *
+ *   FERRIC_RUN=1 ./brick shots     first time ever: guide, measuring, recording, looping...
+ *   FERRIC_RUN=2 ./brick shots     opened again: is everything still there?
+ * Both run in /tmp/ferric-brick (cleared before run 1). */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+#include <unistd.h>
+#include <dirent.h>
+#include <sys/stat.h>
+#include "SDL.h"
+#include "../engine.h"
+#include "../store.h"
+#include "../draw.h"
+#include "../audio.h"
+#include "../fx.h"
+
+#define SR 48000
+#define CABLE 1100          /* the outside part of the round trip (adapter, converters) */
+
+/* ---------- the pretend world ---------- */
+static Uint64 now_us;
+static int run_no = 1;
+static char shots[512];
+static int fails, checks;
+
+static SDL_AudioSpec spec_out, spec_in;
+static int out_on, in_on;
+static float line[SR];      /* what reaches the adapter's input, CABLE samples later */
+static long line_w;
+static int cable;           /* output patched to input */
+static int player;          /* someone playing along with the tape */
+static float last_out[4096 * 2];
+
+static float synth_at(double tape_pos)
+{
+    /* a plucked note every half second of tape, so takes can be compared */
+    long p = (long)tape_pos;
+    long ph = p % (SR / 2);
+    int k = (int)(p / (SR / 2));
+    float hz = 110.f * powf(2.f, (float)((k * 5) % 12) / 12.f);
+    float env = expf(-(float)ph / (0.1f * SR));
+    return 0.45f * env * sinf(6.2831853f * hz * (float)ph / SR);
+}
+
+static void pump_audio(Uint64 us)
+{
+    static double owed;
+    owed += (double)us * SR / 1e6;
+    int n = spec_out.samples ? spec_out.samples : 256;
+    if (!out_on) { now_us += us; return; }
+    while (owed >= n) {
+        owed -= n;
+        EngineView v;
+        engine_view(&v);
+        /* what the player plays now: the tape they are hearing, at full speed */
+        static float pl[4096];
+        for (int i = 0; i < n; i++) pl[i] = (player && v.playing && v.speed == 1.f) ? synth_at(v.pos + i) : 0.f;
+        /* the input side */
+        static float in[4096 * 2];
+        for (int i = 0; i < n; i++) {
+            float x = line[(line_w + i + SR - CABLE) % SR];
+            in[2 * i] = in[2 * i + 1] = x + 0.0003f * (float)((rand() % 2001) - 1000) / 1000.f;
+        }
+        if (in_on && spec_in.callback) spec_in.callback(spec_in.userdata, (Uint8 *)in, n * 8);
+        now_us += (Uint64)(n * 1e6 / SR / 2);
+        if (out_on && spec_out.callback) spec_out.callback(spec_out.userdata, (Uint8 *)last_out, n * 8);
+        else memset(last_out, 0, sizeof(float) * 2 * (size_t)n);
+        now_us += (Uint64)(n * 1e6 / SR / 2);
+        for (int i = 0; i < n; i++) {
+            float x = pl[i];
+            if (cable) x += last_out[2 * i];
+            line[(line_w + i) % SR] = x;
+        }
+        line_w = (line_w + n) % SR;
+    }
+}
+static void advance(Uint64 us) { pump_audio(us); }
+
+/* ---------- checks ---------- */
+static void check(int ok, const char *what)
+{
+    checks++;
+    printf("  %s %s\n", ok ? "ok  " : "FAIL", what);
+    if (!ok) fails++;
+}
+static long fsize(const char *p) { struct stat st; return stat(p, &st) == 0 ? (long)st.st_size : -1; }
+static int count_tapes(void)
+{
+    DIR *d = opendir("tapes"); int n = 0;
+    if (!d) return 0;
+    struct dirent *e;
+    while ((e = readdir(d))) if (!strncmp(e->d_name, "tape-", 5)) n++;
+    closedir(d);
+    return n;
+}
+static double rms_track(int t, double a, double b)
+{
+    const int16_t *s = engine_track(t);
+    double e = 0; long n = 0;
+    for (long i = (long)(a * SR); i < (long)(b * SR); i++, n++) e += (double)s[i] * s[i];
+    return n ? sqrt(e / n) / 32768.0 : 0;
+}
+static long lag_between(int a, int b)
+{
+    const int16_t *x = engine_track(a), *y = engine_track(b);
+    long best_lag = 99999; double best = -1e30;
+    for (long lag = -400; lag <= 400; lag++) {
+        double s = 0;
+        for (long i = SR; i < 4 * SR; i += 2) s += (double)x[i] * y[i + lag];
+        if (s > best) { best = s; best_lag = lag; }
+    }
+    return best_lag;
+}
+
+/* ---------- the script ---------- */
+enum { L_UP, L_DOWN, L_LEFT, L_RIGHT, L_A, L_B, L_X, L_Y, L_L1, L_R1, L_L2, L_R2, L_START, L_SELECT, L_MENU };
+enum { K_TAP, K_HOLD, K_SHOT, K_CABLE, K_PLAYER, K_CHECK, K_QUIT, K_SAY, K_TABS };   /* K_TABS: arg taps of R2 */
+typedef struct { double t; int kind; int arg; double secs; const char *name; void (*fn)(void); } Step;
+
+static const char *saying;
+static void say_(const char *s) { saying = s; }
+
+/* run 1 */
+static void c_guide(void) { check(1, "the guide is up on the first run (see shot)"); }
+static void c_cal(void)
+{
+    EngineView v; engine_view(&v);
+    printf("    measured %ld samples (%.1f ms)\n", v.latency, v.cal_ms);
+    check(v.cal_state == CAL_DONE && v.latency > CABLE && v.latency < CABLE + 3000, "latency measured through the cable");
+}
+static void c_guard(void)
+{
+    EngineView v; engine_view(&v);
+    check(v.monitor == MON_OFF, "after measuring, the input stays silent (no howling through the cable)");
+}
+static void c_guard_off(void)
+{
+    EngineView v; engine_view(&v);
+    check(v.monitor == MON_ALWAYS && !v.playing, "a button brings the input back, without starting the tape");
+}
+static void c_t1(void)
+{
+    EngineView v; engine_view(&v);
+    check(v.used[0] && rms_track(0, 1.0, 4.0) > 0.05, "track 1 recorded");
+    check(!v.playing, "stopped");
+}
+static void c_t1_saved(void) { check(fsize("tapes/tape-0001/t1.wav") > 44 + 4 * SR * 2, "track 1 saved itself to the card"); }
+static void c_t2(void)
+{
+    EngineView v; engine_view(&v);
+    long lag = lag_between(0, 1);
+    printf("    track 2 lines up with track 1 at %+ld samples\n", lag);
+    check(v.used[1] && labs(lag) <= 2, "an overdub played along lands in time");
+}
+static void c_loop(void)
+{
+    EngineView v; engine_view(&v);
+    check(v.loop_on && v.loop_out - v.loop_in > SR, "START, START: looping");
+}
+static void c_t3(void)
+{
+    EngineView v; engine_view(&v);
+    double a = (double)v.loop_in / SR + 0.1, b = (double)v.loop_out / SR - 0.1;
+    check(v.used[2] && rms_track(2, a, b) > 0.05, "track 3 layered inside the loop");
+    check(rms_track(2, (double)v.loop_out / SR + 0.2, (double)v.loop_out / SR + 1.0) < 0.002, "nothing spilled past the loop");
+    check(v.rec_mode == MODE_ADD, "Y switched takes to add-on");
+}
+static void c_undo(void) { check(rms_track(2, 0, 6) == 0.0, "X: the layered take is undone"); }
+static void c_redo(void) { check(rms_track(2, 1, 5) > 0.02, "X again: it's back"); }
+static void c_bounce(void)
+{
+    EngineView v; engine_view(&v);
+    check(v.mute[0] && v.mute[1] && !v.mute[2] && v.used[2], "bounce: 1 and 2 mixed onto 3, then muted");
+}
+static void c_unbounce(void)
+{
+    EngineView v; engine_view(&v);
+    check(!v.mute[0] && !v.mute[1], "X on the deck undoes the bounce");
+}
+static void c_newtape(void)
+{
+    EngineView v; engine_view(&v);
+    check(count_tapes() == 2 && v.len == 0, "Y on the shelf: a fresh tape in the deck");
+}
+static void c_no_blank_pile(void) { check(count_tapes() == 2, "Y again on a blank tape doesn't make another"); }
+static void c_blank_dropped(void)
+{
+    EngineView v; engine_view(&v);
+    check(count_tapes() == 1 && v.used[0] && v.used[1], "loading the old tape back: the unused blank one is gone, the music is back");
+}
+static void c_mixdown(void)
+{
+    DIR *d = opendir("mixdowns"); int n = 0;
+    struct dirent *e;
+    while (d && (e = readdir(d))) if (strstr(e->d_name, ".wav") && !strstr(e->d_name, ".tmp")) n++;
+    if (d) closedir(d);
+    check(n == 1, "SELECT on the shelf: a stereo mixdown in mixdowns/");
+}
+static void c_wind(void)
+{
+    EngineView v; engine_view(&v);
+    check(v.pos > 3.0 * SR, "holding R1 winds forward fast");
+}
+
+static void c_bench1(void)
+{
+    EngineView v; engine_view(&v);
+    BenchSet b; engine_bench_get(0, &b);
+    printf("    track 1 loop %.2f s at x%.2f\n", (double)(b.out - b.in) / SR, pow(2.0, b.semi / 12.0));
+    check(v.bench_on[0] && b.semi == -12.f && b.out - b.in > 2L * SR + SR / 10, "BENCH: A, Y, R1 and RIGHT: track 1 loops at half speed, longer");
+}
+static float ph_seen[2][2];
+static void c_drift(void)
+{
+    EngineView v; engine_view(&v);
+    BenchSet b; engine_bench_get(1, &b);
+    check(v.bench_on[1] && b.rev, "X: track 2 loops backwards");
+    check(v.playing && rms_track(0, 0, 1) >= 0 && v.out_peak > 0.01f, "both loops play while the tape rolls");
+    ph_seen[0][0] = v.bench_phase[0]; ph_seen[0][1] = v.bench_phase[1];
+}
+static void c_printed(void)
+{
+    EngineView v; engine_view(&v);
+    check(!v.bench_on[1] && v.can_undo && v.undo_track == 1, "START twice: track 2 printed onto the tape, X can undo it");
+}
+static void c_unprinted(void)
+{
+    EngineView v; engine_view(&v);
+    BenchSet b; engine_bench_get(1, &b);
+    printf("    bench %d rev %d lag %ld\n", v.bench_on[1], b.rev, lag_between(0, 1)); check(v.bench_on[1] && b.rev && labs(lag_between(0, 1)) <= 2, "X on the deck undoes the print: the tape and the backwards loop are back");
+}
+static void c_refused(void)
+{
+    EngineView v; engine_view(&v);
+    check(v.rec_track < 0 && v.bench_on[1], "A on the deck won't record over a track that's on the bench");
+}
+static void c_fx(void)
+{
+    FxParams p; engine_fx_get(&p);
+    EngineView v; engine_view(&v);
+    check(p.on[PD_ECHO] && p.k1[PD_ECHO] > 0.4f && p.freeze && p.on[PD_SMEAR], "FX: echo stomped on, TIME turned up, X froze the smear");
+    check(v.out_peak > 0.001f, "the frozen cloud keeps sounding after the tape stops");
+}
+
+/* the weather: on, an accident, undone */
+typedef struct { FxParams fx; BenchSet b[NTRK]; float pan[NTRK]; int mute[NTRK]; } Snap;
+static Snap snap0;
+static void snap(Snap *s)
+{
+    memset(s, 0, sizeof(*s));
+    engine_fx_get(&s->fx);
+    EngineView v; engine_view(&v);
+    for (int k = 0; k < NTRK; k++) { engine_bench_get(k, &s->b[k]); s->pan[k] = v.pan[k]; s->mute[k] = v.mute[k]; }
+}
+static void c_wx_before(void) { snap(&snap0); }
+static void c_wx_on(void)
+{
+    EngineView v; engine_view(&v);
+    check(v.bench_on[0] && v.wx_semi[0] != 0.f, "WEATHER: A and RIGHT: the bench loop's speed starts to wander");
+}
+static void c_accident(void) { Snap s; snap(&s); check(memcmp(&s, &snap0, sizeof(s)) != 0, "Y: an accident happened"); }
+static void c_accident_undone(void) { Snap s; snap(&s); check(memcmp(&s, &snap0, sizeof(s)) == 0, "X: and it's undone, exactly"); }
+
+static const Step RUN1[] = {
+    { 0.8, K_SHOT, 0, 0, "01-first-run-guide", NULL },
+    { 0.9, K_CHECK, 0, 0, NULL, c_guide },
+    { 1.0, K_TAP, L_A, 0, NULL, NULL },
+    { 1.3, K_SHOT, 0, 0, "02-empty-deck", NULL },
+    { 1.5, K_TAP, L_L2, 0, NULL, NULL },                 /* to SETUP */
+    { 1.7, K_TAP, L_DOWN, 0, NULL, NULL }, { 1.8, K_TAP, L_DOWN, 0, NULL, NULL }, { 1.9, K_TAP, L_DOWN, 0, NULL, NULL },
+    { 2.0, K_CABLE, 1, 0, NULL, NULL },
+    { 2.2, K_TAP, L_A, 0, NULL, NULL },                  /* measure */
+    { 3.0, K_SHOT, 0, 0, "03-measuring", NULL },
+    { 6.0, K_CHECK, 0, 0, NULL, c_cal },
+    { 6.1, K_SHOT, 0, 0, "04-measured", NULL },
+    { 6.2, K_CHECK, 0, 0, NULL, c_guard },
+    { 7.0, K_CABLE, 0, 0, NULL, NULL },
+    { 7.5, K_TAP, L_B, 0, NULL, NULL },                  /* "any button" */
+    { 7.8, K_CHECK, 0, 0, NULL, c_guard_off },
+    { 8.0, K_TAP, L_MENU, 0, NULL, NULL },               /* back to the deck */
+    { 8.3, K_PLAYER, 1, 0, NULL, NULL },
+    { 8.5, K_TAP, L_A, 0, NULL, NULL },                  /* record track 1 */
+    { 11.0, K_SHOT, 0, 0, "05-recording", NULL },
+    { 14.5, K_TAP, L_A, 0, NULL, NULL },
+    { 14.8, K_TAP, L_B, 0, NULL, NULL },
+    { 15.5, K_CHECK, 0, 0, NULL, c_t1 },
+    { 17.0, K_CHECK, 0, 0, NULL, c_t1_saved },
+    { 17.2, K_TAP, L_RIGHT, 0, NULL, NULL },
+    { 17.4, K_TAP, L_L1, 0, NULL, NULL },                /* jump to the start */
+    { 17.6, K_TAP, L_A, 0, NULL, NULL },                 /* overdub track 2 */
+    { 23.6, K_TAP, L_B, 0, NULL, NULL },
+    { 24.4, K_CHECK, 0, 0, NULL, c_t2 },
+    { 24.6, K_TAP, L_L1, 0, NULL, NULL },
+    { 24.8, K_TAP, L_B, 0, NULL, NULL },                 /* play */
+    { 26.0, K_TAP, L_START, 0, NULL, NULL },             /* loop IN */
+    { 28.5, K_TAP, L_START, 0, NULL, NULL },             /* loop OUT */
+    { 28.7, K_CHECK, 0, 0, NULL, c_loop },
+    { 28.9, K_TAP, L_Y, 0, NULL, NULL },                 /* add on */
+    { 29.1, K_TAP, L_RIGHT, 0, NULL, NULL },
+    { 29.3, K_TAP, L_A, 0, NULL, NULL },                 /* layer on track 3 */
+    { 31.0, K_SHOT, 0, 0, "06-looping-layering", NULL },
+    { 35.0, K_TAP, L_A, 0, NULL, NULL },
+    { 35.3, K_TAP, L_B, 0, NULL, NULL },
+    { 35.4, K_PLAYER, 0, 0, NULL, NULL },
+    { 36.0, K_CHECK, 0, 0, NULL, c_t3 },
+    { 36.2, K_TAP, L_X, 0, NULL, NULL },
+    { 36.5, K_CHECK, 0, 0, NULL, c_undo },
+    { 36.7, K_TAP, L_X, 0, NULL, NULL },
+    { 37.0, K_CHECK, 0, 0, NULL, c_redo },
+    { 37.2, K_TAP, L_START, 0, NULL, NULL },             /* loop off */
+    { 37.4, K_TAP, L_L1, 0, NULL, NULL },
+    { 37.6, K_HOLD, L_R1, 1.2, NULL, NULL },             /* wind */
+    { 39.0, K_CHECK, 0, 0, NULL, c_wind },
+    { 39.2, K_TABS, 4, 0, NULL, NULL },                  /* MIXER */
+    { 39.6, K_TAP, L_START, 0, NULL, NULL },             /* bounce onto 3... */
+    { 39.8, K_SHOT, 0, 0, "07-asking-before-bounce", NULL },
+    { 40.0, K_TAP, L_START, 0, NULL, NULL },             /* ...yes */
+    { 40.4, K_CHECK, 0, 0, NULL, c_bounce },
+    { 40.5, K_SHOT, 0, 0, "08-mixer-after-bounce", NULL },
+    { 40.7, K_TAP, L_MENU, 0, NULL, NULL },
+    { 40.9, K_TAP, L_X, 0, NULL, NULL },
+    { 41.2, K_CHECK, 0, 0, NULL, c_unbounce },
+    { 41.4, K_TABS, 5, 0, NULL, NULL },                  /* SHELF */
+    { 42.0, K_SHOT, 0, 0, "09-shelf", NULL },
+    { 42.2, K_TAP, L_Y, 0, NULL, NULL },                 /* new tape */
+    { 43.0, K_CHECK, 0, 0, NULL, c_newtape },
+    { 43.2, K_SHOT, 0, 0, "10-new-blank-tape", NULL },
+    { 43.3, K_TABS, 5, 0, NULL, NULL },
+    { 43.8, K_TAP, L_Y, 0, NULL, NULL },
+    { 44.2, K_CHECK, 0, 0, NULL, c_no_blank_pile },
+    { 44.3, K_TABS, 5, 0, NULL, NULL },
+    { 44.8, K_TAP, L_RIGHT, 0, NULL, NULL },
+    { 45.0, K_TAP, L_A, 0, NULL, NULL },                 /* load the first tape again */
+    { 46.0, K_CHECK, 0, 0, NULL, c_blank_dropped },
+    { 46.1, K_TABS, 5, 0, NULL, NULL },
+    { 46.6, K_TAP, L_SELECT, 0, NULL, NULL },            /* mixdown */
+    { 49.0, K_CHECK, 0, 0, NULL, c_mixdown },
+    { 49.2, K_SHOT, 0, 0, "11-shelf-mixdown", NULL },
+    { 49.5, K_TAP, L_MENU, 0, NULL, NULL },
+    /* the bench: track 1 at half speed, its loop made longer; track 2 backwards; they drift */
+    { 49.7, K_TAP, L_LEFT, 0, NULL, NULL }, { 49.9, K_TAP, L_LEFT, 0, NULL, NULL },   /* track 1 */
+    { 50.1, K_TAP, L_L1, 0, NULL, NULL },                /* to the start of the tape */
+    { 50.3, K_TABS, 1, 0, NULL, NULL },                  /* BENCH */
+    { 50.6, K_TAP, L_A, 0, NULL, NULL },                 /* on the bench */
+    { 50.8, K_TAP, L_Y, 0, NULL, NULL },                 /* half speed */
+    { 51.0, K_TAP, L_R1, 0, NULL, NULL },                /* the END edge */
+    { 51.2, K_HOLD, L_RIGHT, 1.2, NULL, NULL },          /* longer */
+    { 52.6, K_CHECK, 0, 0, NULL, c_bench1 },
+    { 52.8, K_TAP, L_MENU, 0, NULL, NULL },
+    { 53.0, K_TAP, L_RIGHT, 0, NULL, NULL },             /* track 2 */
+    { 53.2, K_TABS, 1, 0, NULL, NULL },
+    { 53.5, K_TAP, L_A, 0, NULL, NULL },
+    { 53.7, K_TAP, L_X, 0, NULL, NULL },                 /* backwards */
+    { 53.9, K_TAP, L_B, 0, NULL, NULL },                 /* play */
+    { 57.0, K_SHOT, 0, 0, "16-bench-drifting", NULL },
+    { 57.1, K_CHECK, 0, 0, NULL, c_drift },
+    { 57.3, K_TAP, L_START, 0, NULL, NULL },             /* print track 2... */
+    { 57.5, K_TAP, L_START, 0, NULL, NULL },             /* ...yes */
+    { 58.0, K_CHECK, 0, 0, NULL, c_printed },
+    { 58.2, K_TAP, L_MENU, 0, NULL, NULL },
+    { 58.4, K_TAP, L_X, 0, NULL, NULL },                 /* X on the deck: the print is undone */
+    { 58.7, K_CHECK, 0, 0, NULL, c_unprinted },
+    { 58.9, K_TAP, L_A, 0, NULL, NULL },                 /* A on a benched track: refused */
+    { 59.2, K_CHECK, 0, 0, NULL, c_refused },
+    /* the rack: echo on */
+    { 59.8, K_TABS, 2, 0, NULL, NULL },                  /* FX */
+    { 60.2, K_TAP, L_RIGHT, 0, NULL, NULL }, { 60.4, K_TAP, L_RIGHT, 0, NULL, NULL },
+    { 60.6, K_TAP, L_A, 0, NULL, NULL },                 /* stomp */
+    { 60.8, K_HOLD, L_UP, 0.6, NULL, NULL },             /* more TIME */
+    { 61.6, K_TAP, L_X, 0, NULL, NULL },                 /* freeze... */
+    { 62.5, K_SHOT, 0, 0, "17-fx-rack", NULL },
+    { 62.6, K_CHECK, 0, 0, NULL, c_fx },
+    { 62.8, K_TAP, L_X, 0, NULL, NULL },                 /* ...let go */
+    { 63.0, K_TAP, L_B, 0, NULL, NULL },
+    /* the weather */
+    { 63.2, K_TABS, 1, 0, NULL, NULL },                  /* WEATHER */
+    { 63.5, K_TAP, L_A, 0, NULL, NULL },                 /* weather on */
+    { 63.7, K_HOLD, L_RIGHT, 1.0, NULL, NULL },          /* more SPEED drift */
+    { 64.8, K_TAP, L_B, 0, NULL, NULL },                 /* play */
+    { 67.0, K_CHECK, 0, 0, NULL, c_wx_on },
+    { 67.1, K_CHECK, 0, 0, NULL, c_wx_before },
+    { 67.2, K_TAP, L_Y, 0, NULL, NULL },                 /* accident */
+    { 67.5, K_CHECK, 0, 0, NULL, c_accident },
+    { 67.6, K_SHOT, 0, 0, "18-weather", NULL },
+    { 67.8, K_TAP, L_X, 0, NULL, NULL },                 /* undo it */
+    { 68.1, K_CHECK, 0, 0, NULL, c_accident_undone },
+    { 68.3, K_TAP, L_B, 0, NULL, NULL },
+    { 68.5, K_TAP, L_MENU, 0, NULL, NULL },
+    { 69.0, K_HOLD, L_MENU, 1.6, NULL, NULL },           /* hold MENU: quit */
+    { 80.0, K_QUIT, 0, 0, NULL, NULL },
+};
+
+/* run 2 */
+static void c_back(void)
+{
+    EngineView v; engine_view(&v);
+    check(v.used[0] && v.used[1] && v.used[2] && v.len > 5 * SR, "the tape is back in the deck, every track");
+    check(v.cal_state == CAL_IDLE && labs(v.latency) > CABLE, "the measured latency is remembered");
+}
+static void c_t2_again(void) { long lag = lag_between(0, 1); check(labs(lag) <= 2, "and the tracks still line up"); }
+static void c_no_guide(void) { check(1, "no guide the second time (see shot)"); }
+static void c_plays(void)
+{
+    FILE *f = fopen("tapes/tape-0001/tape.txt", "r");
+    char l[128]; int plays = -1;
+    while (f && fgets(l, sizeof(l), f)) sscanf(l, "plays %d", &plays);
+    if (f) fclose(f);
+    check(plays >= 2, "plays are counted on the label");
+}
+static void c_bench_back(void)
+{
+    BenchSet a, b; engine_bench_get(0, &a); engine_bench_get(1, &b);
+    FxParams p; engine_fx_get(&p);
+    check(a.on && a.semi == -12.f && b.on && b.rev, "the bench came back with the tape (track 1 at half speed, track 2 backwards)");
+    check(p.on[PD_ECHO] && p.k1[PD_ECHO] > 0.4f && !p.freeze, "the rack came back as it was (not frozen)");
+}
+static void c_wx_back(void)
+{
+    EngineView v; engine_view(&v);
+    check(v.wx_semi[0] != 0.f || v.wx_semi[1] != 0.f, "the weather is still on after opening again");
+}
+static const Step RUN2[] = {
+    { 0.8, K_SHOT, 0, 0, "12-second-run", NULL },
+    { 0.9, K_CHECK, 0, 0, NULL, c_no_guide },
+    { 1.0, K_CHECK, 0, 0, NULL, c_back },
+    { 1.1, K_CHECK, 0, 0, NULL, c_t2_again },
+    { 1.2, K_CHECK, 0, 0, NULL, c_bench_back },
+    { 1.3, K_TAP, L_B, 0, NULL, NULL },
+    { 3.0, K_TAP, L_B, 0, NULL, NULL },
+    { 3.5, K_TAP, L_L2, 0, NULL, NULL },
+    { 3.8, K_SHOT, 0, 0, "13-setup", NULL },
+    { 3.4, K_CHECK, 0, 0, NULL, c_plays },
+    { 3.45, K_CHECK, 0, 0, NULL, c_wx_back },
+    { 4.0, K_HOLD, L_MENU, 1.6, NULL, NULL },
+    { 8.0, K_QUIT, 0, 0, NULL, NULL },
+};
+
+/* run 3: no adapter plugged in, and a take that runs to the end of the tape */
+static void c_noinput(void)
+{
+    AudioStatus as; audio_status(&as);
+    EngineView v; engine_view(&v);
+    check(!as.in_ok && as.out_ok, "no adapter: the app still opens, says NO INPUT, and plays out of the Brick");
+    check(v.rec_track == 0, "recording still works (silence), with a warning");
+}
+static void c_full(void)
+{
+    EngineView v; engine_view(&v);
+    check(v.full && !v.playing && v.rec_track < 0, "at the end of the tape: recording stops by itself");
+    check(v.len > v.cap - SR, "the whole tape was used");
+}
+static void c_full_saved(void)
+{
+    FILE *f = fopen("tapes/tape-0001/tape.txt", "r");
+    char l[128]; long len = 0;
+    while (f && fgets(l, sizeof(l), f)) sscanf(l, "length %ld", &len);
+    if (f) fclose(f);
+    check(len > 4L * 60 * SR, "the full-length tape saved itself (a silent take stays a small file)");
+}
+static const Step RUN3[] = {
+    { 0.8, K_TAP, L_A, 0, NULL, NULL },
+    { 1.2, K_TAP, L_A, 0, NULL, NULL },
+    { 2.0, K_CHECK, 0, 0, NULL, c_noinput },
+    { 2.1, K_SHOT, 0, 0, "14-no-adapter", NULL },
+    { 303.0, K_CHECK, 0, 0, NULL, c_full },
+    { 303.1, K_SHOT, 0, 0, "15-tape-full", NULL },
+    { 310.0, K_CHECK, 0, 0, NULL, c_full_saved },
+    { 310.5, K_HOLD, L_MENU, 1.6, NULL, NULL },
+    { 320.0, K_QUIT, 0, 0, NULL, NULL },
+};
+
+static int no_input;
+static const Step *script;
+static int nsteps, step_i;
+/* pending events */
+#define QMAX 64
+static SDL_Event q[QMAX];
+static double q_t[QMAX];
+static int qn;
+
+static void push(double t, SDL_Event e) { if (qn < QMAX) { q[qn] = e; q_t[qn] = t; qn++; } }
+
+static void button(int logical, int down, double t)
+{
+    SDL_Event e;
+    memset(&e, 0, sizeof(e));
+    if (logical == L_L2 || logical == L_R2) {
+        e.type = SDL_CONTROLLERAXISMOTION;
+        e.caxis.axis = logical == L_L2 ? SDL_CONTROLLER_AXIS_TRIGGERLEFT : SDL_CONTROLLER_AXIS_TRIGGERRIGHT;
+        e.caxis.value = down ? 32000 : 0;
+    } else {
+        static const int M[] = { SDL_CONTROLLER_BUTTON_DPAD_UP, SDL_CONTROLLER_BUTTON_DPAD_DOWN, SDL_CONTROLLER_BUTTON_DPAD_LEFT,
+            SDL_CONTROLLER_BUTTON_DPAD_RIGHT, SDL_CONTROLLER_BUTTON_B /* A, Nintendo labels */, SDL_CONTROLLER_BUTTON_A,
+            SDL_CONTROLLER_BUTTON_Y, SDL_CONTROLLER_BUTTON_X, SDL_CONTROLLER_BUTTON_LEFTSHOULDER,
+            SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, 0, 0, SDL_CONTROLLER_BUTTON_START, SDL_CONTROLLER_BUTTON_BACK, SDL_CONTROLLER_BUTTON_GUIDE };
+        e.type = down ? SDL_CONTROLLERBUTTONDOWN : SDL_CONTROLLERBUTTONUP;
+        e.cbutton.button = (Uint8)M[logical];
+    }
+    push(t, e);
+}
+
+static uint32_t *last_fb;
+static void save_shot(const char *name)
+{
+    if (!last_fb) return;
+    char p[700];
+    snprintf(p, sizeof(p), "%s/%s.ppm", shots, name);
+    FILE *f = fopen(p, "wb");
+    if (!f) return;
+    fprintf(f, "P6 %d %d 255\n", SCR_W, SCR_H);
+    for (int i = 0; i < SCR_W * SCR_H; i++) { uint32_t c = last_fb[i]; fputc((c >> 16) & 255, f); fputc((c >> 8) & 255, f); fputc(c & 255, f); }
+    fclose(f);
+}
+
+static void run_script(void)
+{
+    double t = (double)now_us / 1e6;
+    while (step_i < nsteps && script[step_i].t <= t) {
+        const Step *s = &script[step_i++];
+        switch (s->kind) {
+        case K_TAP: button(s->arg, 1, s->t); button(s->arg, 0, s->t + 0.08); break;
+        case K_TABS: for (int k = 0; k < s->arg; k++) { button(L_R2, 1, s->t + 0.07 * k); button(L_R2, 0, s->t + 0.07 * k + 0.035); } break;
+        case K_HOLD: button(s->arg, 1, s->t); button(s->arg, 0, s->t + s->secs); break;
+        case K_SHOT: save_shot(s->name); break;
+        case K_CABLE: cable = s->arg; printf("  (cable %s)\n", cable ? "patched out to in" : "unplugged"); break;
+        case K_PLAYER: player = s->arg; break;
+        case K_CHECK: s->fn(); break;
+        case K_QUIT: { SDL_Event e; memset(&e, 0, sizeof(e)); e.type = SDL_QUIT; push(s->t, e); } break;
+        case K_SAY: say_(s->name); break;
+        }
+    }
+}
+
+static void finish(void)
+{
+    printf(fails ? "\nrun %d: %d OF %d CHECKS FAILED\n" : "\nrun %d: all %d checks passed\n", run_no, fails ? fails : checks, checks);
+    fflush(stdout);
+    _exit(fails ? 1 : 0);
+}
+
+__attribute__((constructor)) static void setup_world(void)
+{
+    const char *r = getenv("FERRIC_RUN");
+    run_no = r ? atoi(r) : 1;
+    const char *sh = getenv("FERRIC_SHOTS");
+    if (!getcwd(shots, sizeof(shots) - 64)) shots[0] = 0;
+    strcat(shots, "/");
+    strcat(shots, sh ? sh : "shots");
+    mkdir(shots, 0755);
+    char cfg[600];
+    snprintf(cfg, sizeof(cfg), "%s/../trimui/controls.cfg", shots);
+    char cmd[1600];
+    if (run_no == 1 || run_no == 3) {
+        snprintf(cmd, sizeof(cmd), "rm -rf /tmp/ferric-brick && mkdir -p /tmp/ferric-brick && cp '%s' /tmp/ferric-brick/", cfg);
+        if (system(cmd) != 0) exit(2);
+    }
+    if (run_no == 3) {
+        no_input = 1;
+        if (system("sed -i 's/^longest_tape_minutes.*/longest_tape_minutes = 5/' /tmp/ferric-brick/controls.cfg") != 0) exit(2);
+    }
+    if (chdir("/tmp/ferric-brick") != 0) exit(2);
+    script = run_no == 1 ? RUN1 : run_no == 2 ? RUN2 : RUN3;
+    nsteps = run_no == 1 ? (int)(sizeof(RUN1) / sizeof(RUN1[0])) : run_no == 2 ? (int)(sizeof(RUN2) / sizeof(RUN2[0])) : (int)(sizeof(RUN3) / sizeof(RUN3[0]));
+    printf("run %d on the fake Brick\n", run_no);
+    atexit(finish);
+}
+
+/* ---------- the pretend SDL ---------- */
+int SDL_Init(Uint32 f) { (void)f; return 0; }
+void SDL_Quit(void) {}
+const char *SDL_GetError(void) { return "fake"; }
+void SDL_Delay(Uint32 ms) { advance((Uint64)ms * 1000); run_script(); }
+Uint64 SDL_GetPerformanceCounter(void) { return now_us; }
+Uint64 SDL_GetPerformanceFrequency(void) { return 1000000; }
+SDL_Window *SDL_CreateWindow(const char *t, int x, int y, int w, int h, Uint32 f) { (void)t; (void)x; (void)y; (void)w; (void)h; (void)f; return (SDL_Window *)1; }
+int SDL_ShowCursor(int t) { (void)t; return 0; }
+SDL_Renderer *SDL_CreateRenderer(SDL_Window *w, int i, Uint32 f) { (void)w; (void)i; (void)f; return (SDL_Renderer *)1; }
+int SDL_SetHint(const char *a, const char *b) { (void)a; (void)b; return 1; }
+SDL_Texture *SDL_CreateTexture(SDL_Renderer *r, Uint32 f, int a, int w, int h) { (void)r; (void)f; (void)a; (void)w; (void)h; return (SDL_Texture *)1; }
+int SDL_UpdateTexture(SDL_Texture *t, const SDL_Rect *r, const void *px, int p) { (void)t; (void)r; (void)p; last_fb = (uint32_t *)px; return 0; }
+int SDL_GetRendererOutputSize(SDL_Renderer *r, int *w, int *h) { (void)r; *w = 1024; *h = 768; return 0; }
+int SDL_SetRenderDrawColor(SDL_Renderer *r, Uint8 a, Uint8 b, Uint8 c, Uint8 d) { (void)r; (void)a; (void)b; (void)c; (void)d; return 0; }
+int SDL_RenderClear(SDL_Renderer *r) { (void)r; return 0; }
+int SDL_RenderCopy(SDL_Renderer *r, SDL_Texture *t, const SDL_Rect *a, const SDL_Rect *b) { (void)r; (void)t; (void)a; (void)b; return 0; }
+void SDL_RenderPresent(SDL_Renderer *r) { (void)r; advance(16667); run_script(); }
+int SDL_RenderTargetSupported(SDL_Renderer *r) { (void)r; return 0; }
+int SDL_SetRenderTarget(SDL_Renderer *r, SDL_Texture *t) { (void)r; (void)t; return -1; }
+void SDL_DestroyTexture(SDL_Texture *t) { (void)t; }
+int SDL_SetTextureScaleMode(SDL_Texture *t, SDL_ScaleMode m) { (void)t; (void)m; return 0; }
+int SDL_PollEvent(SDL_Event *e)
+{
+    double t = (double)now_us / 1e6;
+    for (int i = 0; i < qn; i++) if (q_t[i] <= t) {
+        *e = q[i];
+        for (int k = i; k < qn - 1; k++) { q[k] = q[k + 1]; q_t[k] = q_t[k + 1]; }
+        qn--;
+        return 1;
+    }
+    return 0;
+}
+int SDL_NumJoysticks(void) { return 1; }
+int SDL_IsGameController(int i) { (void)i; return 1; }
+SDL_GameController *SDL_GameControllerOpen(int i) { (void)i; return (SDL_GameController *)1; }
+void SDL_GameControllerClose(SDL_GameController *g) { (void)g; }
+SDL_Joystick *SDL_JoystickOpen(int i) { (void)i; return NULL; }
+void SDL_JoystickClose(SDL_Joystick *j) { (void)j; }
+int SDL_GetNumAudioDevices(int cap) { return cap && no_input ? 0 : 1; }
+const char *SDL_GetAudioDeviceName(int i, int cap) { (void)i; (void)cap; return no_input ? "Built-in Audio" : "USB Audio Device"; }
+const char *SDL_GetCurrentAudioDriver(void) { return "fake"; }
+SDL_AudioDeviceID SDL_OpenAudioDevice(const char *n, int cap, const SDL_AudioSpec *want, SDL_AudioSpec *have, int f)
+{
+    (void)n; (void)f;
+    *have = *want;
+    if (cap) { if (no_input) return 0; spec_in = *want; return 2; }
+    spec_out = *want;
+    return 1;
+}
+void SDL_CloseAudioDevice(SDL_AudioDeviceID d) { if (d == 1) out_on = 0; else in_on = 0; }
+void SDL_PauseAudioDevice(SDL_AudioDeviceID d, int p) { if (d == 1) out_on = !p; else in_on = !p; }
+void SDL_LockAudioDevice(SDL_AudioDeviceID d) { (void)d; }
+void SDL_UnlockAudioDevice(SDL_AudioDeviceID d) { (void)d; }

@@ -1,0 +1,842 @@
+/* FERRIC - the screens (see view.h) */
+#include <stdio.h>
+#include <string.h>
+#include <math.h>
+#include "view.h"
+#include "draw.h"
+
+#define TAU_F 6.2831853f
+
+const char *TAB_NAMES[TAB_COUNT] = { "DECK", "BENCH", "FX", "WEATHER", "MIXER", "SHELF", "SETUP" };
+
+static inline Col cc(float r, float g, float b) { return col(r * 255.f, g * 255.f, b * 255.f); }
+static Col BG, PANEL, DEEP, INK, DIM, FAINT, ACC, RED, TRK[NTRK], WOOD, WOOD2, GLOWC;
+
+/* the looks: 0 OXIDE (amber phosphor), 1 PORTASTUDIO (printed faceplate), 2 CYANOTYPE (blueprint).
+ * Build with -DFERRIC_THEME=n to try another. */
+#ifndef FERRIC_THEME
+#define FERRIC_THEME 0
+#endif
+static const int THEME = FERRIC_THEME;
+static float SCAN = 1.f;     /* scanline darkness (1 = none) */
+static int GLOW = 0;         /* phosphor glow on the big numbers */
+
+/* OXIDE: near-black rust, and one amber phosphor for everything drawn on it.
+ * Brightness does the work colour used to: RED is the phosphor driven hot
+ * (near white), the tracks are four shades of the same amber.
+ * Only the cassettes keep their own colours. */
+static void colours(void)
+{
+    if (THEME == 1) {   /* PORTASTUDIO: a cream faceplate printed in black, red for record */
+        BG = cc(.90f, .87f, .80f);
+        PANEL = cc(.84f, .80f, .72f);
+        DEEP = cc(.76f, .72f, .64f);
+        INK = cc(.10f, .09f, .08f);
+        DIM = cc(.42f, .39f, .35f);
+        FAINT = cc(.70f, .66f, .59f);
+        ACC = cc(.80f, .22f, .12f);
+        RED = cc(.86f, .14f, .10f);
+        TRK[0] = cc(.80f, .22f, .12f);     /* print red */
+        TRK[1] = cc(.12f, .36f, .62f);     /* print blue */
+        TRK[2] = cc(.80f, .58f, .08f);     /* mustard */
+        TRK[3] = cc(.20f, .48f, .32f);     /* bottle green */
+        WOOD = cc(.55f, .40f, .26f); WOOD2 = cc(.38f, .27f, .17f);
+        SCAN = 1.f; GLOW = 0;
+        return;
+    }
+    if (THEME == 2) {   /* CYANOTYPE: Prussian blue paper, chalk-white lines */
+        BG = cc(.05f, .16f, .32f);
+        PANEL = cc(.08f, .22f, .41f);
+        DEEP = cc(.03f, .11f, .23f);
+        INK = cc(.93f, .96f, 1.f);
+        DIM = cc(.52f, .68f, .84f);
+        FAINT = cc(.16f, .32f, .52f);
+        ACC = cc(1.f, .86f, .36f);         /* one pencil of yellow */
+        RED = cc(1.f, .45f, .36f);
+        TRK[0] = cc(.93f, .96f, 1.f);      /* chalk */
+        TRK[1] = cc(.50f, .86f, .96f);     /* cyan */
+        TRK[2] = cc(.98f, .82f, .40f);     /* yellow pencil */
+        TRK[3] = cc(.66f, .74f, .98f);     /* periwinkle */
+        WOOD = cc(.12f, .27f, .47f); WOOD2 = cc(.03f, .11f, .23f);
+        GLOWC = cc(.30f, .55f, .90f);
+        SCAN = 1.f; GLOW = 1;
+        return;
+    }
+    GLOWC = cc(1.f, .52f, .14f);
+    SCAN = .82f; GLOW = 1;
+    BG = cc(.055f, .030f, .022f);
+    PANEL = cc(.102f, .054f, .036f);
+    DEEP = cc(.030f, .016f, .012f);    /* wells: knobs, fader slots, traces */
+    INK = cc(1.f, .70f, .24f);
+    DIM = cc(.56f, .37f, .13f);
+    FAINT = cc(.22f, .11f, .05f);
+    ACC = cc(1.f, .80f, .42f);
+    RED = cc(1.f, .93f, .76f);
+    TRK[0] = cc(1.f, .76f, .30f);      /* gold */
+    TRK[1] = cc(.93f, .50f, .12f);     /* deep orange */
+    TRK[2] = cc(1.f, .90f, .64f);      /* pale */
+    TRK[3] = cc(.78f, .56f, .26f);     /* brass */
+    WOOD = cc(.20f, .10f, .05f);
+    WOOD2 = cc(.11f, .055f, .03f);
+}
+
+static float rnd_u(unsigned *r) { *r = *r * 1664525u + 1013904223u; return (float)((*r >> 8) & 0xffff) / 65535.f; }
+static unsigned mixh(unsigned h) { h ^= h >> 16; h *= 0x7feb352dU; h ^= h >> 15; h *= 0x846ca68bU; h ^= h >> 16; return h; }
+static float clampf(float v, float a, float b) { return v < a ? a : v > b ? b : v; }
+
+static void fmt_time(double s, char *o, int n, int tenths)
+{
+    if (s < 0) s = 0;
+    int m = (int)(s / 60.0), sec = (int)s % 60, d = (int)(s * 10.0) % 10;
+    if (tenths) snprintf(o, (size_t)n, "%d:%02d.%d", m, sec, d);
+    else snprintf(o, (size_t)n, "%d:%02d", m, sec);
+}
+
+/* ---------- a cassette ---------- */
+
+static const float SHELLS[][3] = {
+    { .10f, .10f, .11f }, { .80f, .76f, .66f }, { .62f, .16f, .14f }, { .20f, .32f, .50f },
+    { .52f, .70f, .62f }, { .78f, .62f, .26f }, { .90f, .89f, .86f }, { .34f, .30f, .40f },
+};
+static const float STRIPES[][3] = {
+    { .90f, .40f, .20f }, { .25f, .55f, .70f }, { .85f, .70f, .25f }, { .60f, .30f, .55f },
+    { .30f, .62f, .40f }, { .88f, .45f, .55f }, { .20f, .22f, .30f }, { .70f, .25f, .22f },
+};
+#define NSHELL (int)(sizeof(SHELLS) / sizeof(SHELLS[0]))
+
+static void reel(float x, float y, float s, float pack, float ang, Col tape, Col hub)
+{
+    dr_disc(x, y, (6.f + 15.f * pack) * s, tape, 1.f);
+    dr_ring(x, y, (6.f + 15.f * pack) * s, col_scale(tape, 1.4f), 0.5f);
+    dr_disc(x, y, 6.5f * s, hub, 1.f);
+    for (int k = 0; k < 6; k++) {
+        float a = ang + (float)k * TAU_F / 6.f;
+        dr_line(x + cosf(a) * 2.5f * s, y + sinf(a) * 2.5f * s, x + cosf(a) * 6.f * s, y + sinf(a) * 6.f * s, col_scale(hub, 0.45f), 1.f, 1.2f * s);
+    }
+    dr_disc(x, y, 2.2f * s, col_scale(hub, 0.3f), 1.f);
+}
+
+/* centre cx,cy; s = 1 is 200 x 128. The more a tape has been played, the more it shows:
+ * the label yellows and stains, the colours fade, the shell scuffs, a corner peels,
+ * the window clouds, and in the end a loop of tape hangs out. */
+static void cassette(float cx, float cy, float s, const TapeInfo *ti, float ang, float left, float alpha, int recording)
+{
+    unsigned h = mixh(ti ? ti->seed : 7u);
+    float wear = store_age(ti);
+    const float *sh = SHELLS[h % NSHELL], *st = STRIPES[(h >> 5) % NSHELL];
+    Col shell = cc(sh[0], sh[1], sh[2]), stripe = cc(st[0], st[1], st[2]);
+    float lum = sh[0] * .3f + sh[1] * .59f + sh[2] * .11f;
+    Col edge = lum > .5f ? col_scale(shell, .7f) : col_mix(shell, cc(.94f, .90f, .81f), .25f);
+    Col label = col_mix(cc(.93f, .90f, .82f), cc(.80f, .69f, .48f), .65f * wear);
+    stripe = col_mix(stripe, label, .55f * wear);
+    shell = col_mix(shell, cc(.45f, .42f, .38f), .18f * wear);
+    int W = (int)(200 * s), H = (int)(128 * s);
+    int x0 = (int)(cx - W / 2), y0 = (int)(cy - H / 2);
+    dr_round(x0 + (int)(3 * s), y0 + (int)(4 * s), W, H, (int)(8 * s), cc(0, 0, 0), 0.45f * alpha);
+    dr_round(x0, y0, W, H, (int)(8 * s), shell, alpha);
+    dr_round_line(x0, y0, W, H, (int)(8 * s), edge, 0.8f * alpha);
+    /* scuffs on the shell */
+    unsigned r = h * 2654435761u + 1u;
+    #define RND() rnd_u(&r)
+    int nscuff = (int)(wear * 18.f);
+    Col scuff = lum > .5f ? col_scale(shell, .62f) : col_mix(shell, cc(1, 1, 1), .35f);
+    for (int k = 0; k < nscuff; k++) {
+        float px = cx + (RND() - .5f) * 190 * s, py = cy + (RND() - .5f) * 118 * s, a = RND() * 3.1416f, l = (2.f + 7.f * RND()) * s;
+        dr_line(px, py, px + cosf(a) * l, py + sinf(a) * l, scuff, (.35f + .4f * RND()) * alpha, 1.f);
+    }
+    /* the bottom, where the heads go */
+    float by = cy + 36 * s;
+    dr_tri(cx - 70 * s, cy + 64 * s, cx - 56 * s, by, cx + 56 * s, by, edge, 0.5f * alpha);
+    dr_tri(cx - 70 * s, cy + 64 * s, cx + 56 * s, by, cx + 70 * s, cy + 64 * s, edge, 0.5f * alpha);
+    for (int k = -1; k <= 1; k += 2) dr_disc(cx + k * 38 * s, cy + 52 * s, 4 * s, cc(.05f, .05f, .05f), alpha);
+    dr_round((int)(cx - 9 * s), (int)(cy + 48 * s), (int)(18 * s), (int)(8 * s), (int)(2 * s), cc(.05f, .05f, .05f), alpha);
+    /* screws */
+    float sx[5] = { -92, 92, -92, 92, 0 }, sy[5] = { -56, -56, 56, 56, 56 };
+    for (int k = 0; k < 5; k++) { dr_disc(cx + sx[k] * s, cy + sy[k] * s, 3.f * s, col_scale(edge, .8f), alpha); dr_line(cx + sx[k] * s - 2 * s, cy + sy[k] * s, cx + sx[k] * s + 2 * s, cy + sy[k] * s, cc(.1f, .1f, .1f), alpha, 1); }
+    /* the label */
+    int lx = (int)(cx - 84 * s), ly = (int)(cy - 54 * s), lw = (int)(168 * s), lh = (int)(84 * s);
+    dr_round(lx, ly, lw, lh, (int)(3 * s), label, alpha);
+    dr_blend(lx, (int)(cy - 34 * s), lw, (int)(10 * s), stripe, alpha);
+    dr_blend(lx, (int)(cy + 14 * s), lw, (int)(4 * s), stripe, 0.8f * alpha);
+    if (wear > .15f) {   /* stains and creases */
+        int nst = (int)(wear * 4.f);
+        for (int k = 0; k < nst; k++) dr_ellipse(lx + RND() * lw, ly + RND() * lh, (4.f + 9.f * RND()) * s, (3.f + 6.f * RND()) * s, cc(.55f, .42f, .25f), (.10f + .12f * wear) * alpha);
+        int ncr = (int)(wear * 3.f);
+        for (int k = 0; k < ncr; k++) { float ya = ly + RND() * lh, yb = ly + RND() * lh; dr_line((float)lx, ya, (float)(lx + lw), yb, col_scale(label, .8f), .35f * alpha, 1.f); }
+    }
+    if (ti) {
+        int ts = s >= 1.6f ? 2 : 1;
+        char nm[32];
+        snprintf(nm, sizeof(nm), "%s", ti->name);
+        int maxc = (int)(lw - 8 * s) / (6 * ts);
+        if ((int)strlen(nm) > maxc && maxc > 0) nm[maxc] = 0;
+        dr_text(lx + (int)(5 * s), ly + (int)(5 * s), nm, ts, cc(.16f, .14f, .13f), alpha);
+        char no[12];
+        snprintf(no, sizeof(no), "%d", ti->id);
+        if (s >= 0.9f && ti->id > 0) dr_text_r(lx + lw - (int)(5 * s), ly + (int)(5 * s), no, 1, cc(.45f, .40f, .36f), alpha);
+        /* the sound's shape along the label */
+        float sx0 = cx - 80 * s, sw = 160 * s, smid = cy + 22 * s;
+        for (int i = 0; i < STRIP_N; i++) {
+            float a = sqrtf(ti->strip[i] / 255.f) * 5.f * s;
+            float x = sx0 + sw * (i + .5f) / STRIP_N;
+            if (a > 0.4f) dr_line(x, smid - a, x, smid + a, stripe, 0.9f * alpha, fmaxf(1.f, 1.6f * s));
+        }
+    }
+    /* the window and the reels */
+    int wx = (int)(cx - 52 * s), wy = (int)(cy - 22 * s), ww = (int)(104 * s), wh = (int)(30 * s);
+    dr_round(wx, wy, ww, wh, (int)(12 * s), cc(.12f, .10f, .09f), alpha);
+    Col tape = cc(.30f, .19f, .12f);
+    reel(cx - 30 * s, cy - 7 * s, s * 0.82f, clampf(left, 0, 1), ang, tape, cc(.92f, .90f, .86f));
+    reel(cx + 30 * s, cy - 7 * s, s * 0.82f, clampf(1.f - left, 0, 1), ang + 0.6f, tape, cc(.92f, .90f, .86f));
+    dr_round_line(wx, wy, ww, wh, (int)(12 * s), cc(.5f, .5f, .5f), 0.4f * alpha);
+    if (wear > .3f) dr_round(wx, wy, ww, wh, (int)(12 * s), cc(.75f, .70f, .62f), (wear - .3f) * .22f * alpha);   /* the window clouds */
+    if (wear > .4f) {   /* a corner of the label lifts */
+        float c = (wear - .4f) * 22.f * s, ax = (float)(lx + lw), ay = (float)ly;
+        dr_tri(ax - c, ay, ax, ay, ax, ay + c, shell, alpha);
+        dr_tri(ax - c, ay, ax, ay + c, ax - c * .9f, ay + c * .9f, col_scale(label, .75f), alpha);
+    }
+    if (wear > .85f) {   /* played to bits: a loop of tape hangs out */
+        Col tp = cc(.30f, .19f, .12f);
+        float bx = cx + 12 * s, by2 = cy + 64 * s;
+        dr_line(bx, by2, bx + 4 * s, by2 + 9 * s, tp, alpha, 1.5f * s);
+        dr_line(bx + 4 * s, by2 + 9 * s, bx + 14 * s, by2 + 7 * s, tp, alpha, 1.5f * s);
+        dr_line(bx + 14 * s, by2 + 7 * s, bx + 18 * s, by2, tp, alpha, 1.5f * s);
+    }
+    #undef RND
+    if (recording) dr_disc(cx + 74 * s, cy - 40 * s, 4 * s, RED, alpha * (0.6f + 0.4f * sinf((float)ang * 3.f)));
+}
+
+/* ---------- common parts ---------- */
+
+static void top_bar(const UiState *u)
+{
+    dr_blend(0, 0, SCR_W, 20, PANEL, 1.f);
+    int x = 10;
+    for (int k = 0; k < TAB_COUNT; k++) {
+        int on = k == u->tab;
+        int w = dr_text(x, 7, TAB_NAMES[k], 1, on ? INK : DIM, on ? 1.f : .8f);
+        if (on) dr_blend(x, 16, w, 2, ACC, 1.f);
+        if (k == TAB_WEATHER && u->wx && u->wx->on) dr_disc(x + w + 3.f, 9.5f, 1.8f, ACC, .6f + .4f * sinf((float)u->t * 1.3f));
+        x += w + 14;
+    }
+    char b[32];
+    int rx = SCR_W - 8;
+    if (u->battery >= 0) {
+        snprintf(b, sizeof(b), "%s%d%%", u->charging ? "+" : "", u->battery);
+        rx -= dr_text_w(b, 1);
+        dr_text(rx, 7, b, 1, u->battery < 15 ? RED : DIM, 1.f);
+        rx -= 12;
+    }
+    const char *io = u->in_ok ? "IN OK" : "NO INPUT";
+    rx -= dr_text_w(io, 1);
+    dr_text(rx, 7, io, 1, u->in_ok ? DIM : RED, 1.f);
+    rx -= 12;
+    if (u->out_label) { rx -= dr_text_w(u->out_label, 1); dr_text(rx, 7, u->out_label, 1, DIM, 1.f); rx -= 12; }
+    if (u->saving) { rx -= dr_text_w("SAVING", 1); dr_text(rx, 7, "SAVING", 1, ACC, 1.f); }
+}
+
+static void hints(const char *s)
+{
+    dr_blend(0, SCR_H - 18, SCR_W, 18, PANEL, 1.f);
+    dr_text_c(SCR_W / 2, SCR_H - 12, s, 1, DIM, 1.f);
+}
+
+static void toast(const UiState *u)
+{
+    if (u->confirm) {
+        int w = dr_text_w(u->confirm, 1) + 24;
+        dr_round(SCR_W / 2 - w / 2, 150, w, 34, 5, PANEL, .97f);
+        dr_round_line(SCR_W / 2 - w / 2, 150, w, 34, 5, RED, 1.f);
+        dr_text_c(SCR_W / 2, 163, u->confirm, 1, INK, 1.f);
+        return;
+    }
+    if (!u->toast || u->toast_a <= 0.f) return;
+    int w = dr_text_w(u->toast, 1) + 24;
+    dr_round(SCR_W / 2 - w / 2, SCR_H - 46, w, 22, 5, PANEL, .94f * u->toast_a);
+    dr_round_line(SCR_W / 2 - w / 2, SCR_H - 46, w, 22, 5, FAINT, u->toast_a);
+    dr_text_c(SCR_W / 2, SCR_H - 39, u->toast, 1, INK, u->toast_a);
+}
+
+static void meter_h(int x, int y, int w, int h, float v, Col c)
+{
+    dr_blend(x, y, w, h, FAINT, 1.f);
+    float d = v > 0.f ? 20.f * log10f(v) : -90.f;
+    float f = clampf((d + 48.f) / 48.f, 0.f, 1.f);
+    int fw = (int)(f * w);
+    if (fw > 0) dr_blend(x, y, fw, h, d > -3.f ? RED : c, 1.f);
+}
+
+static void meter_v(int x, int y, int w, int h, float v, Col c)
+{
+    dr_blend(x, y, w, h, FAINT, 1.f);
+    float d = v > 0.f ? 20.f * log10f(v) : -90.f;
+    float f = clampf((d + 48.f) / 48.f, 0.f, 1.f);
+    int fh = (int)(f * h);
+    if (fh > 0) dr_blend(x, y + h - fh, w, fh, d > -3.f ? RED : c, 1.f);
+}
+
+/* ---------- DECK ---------- */
+
+static void lane_wave_at(int t, int x, int y, int w, int h, double v0, double view_len, Col c, float a)
+{
+    int nb, blk;
+    const uint8_t *ov = engine_overview(t, &nb, &blk);
+    float mid = y + h * 0.5f;
+    for (int px = 0; px < w; px++) {
+        long b0 = (long)(v0 + (double)px / w * view_len) / blk, b1 = (long)(v0 + (double)(px + 1) / w * view_len) / blk;
+        if (b1 <= b0) b1 = b0 + 1;
+        int m = 0;
+        for (long q = b0; q < b1 && q < nb; q++) if (ov[q] > m) m = ov[q];
+        if (m < 2) continue;
+        float amp = sqrtf(m / 255.f) * (h * 0.46f);
+        dr_vline(x + px, (int)(mid - amp), (int)(mid + amp), c, a);
+    }
+}
+static void lane_wave(int t, int x, int y, int w, int h, double view_len, Col c, float a) { lane_wave_at(t, x, y, w, h, 0, view_len, c, a); }
+
+static void deck(const UiState *u)
+{
+    const EngineView *e = &u->ev;
+    double rate = e->rate;
+    /* the cassette, its reels turning with the tape */
+    double secs = e->pos / rate;
+    float ang = (float)(secs * 2.2);
+    double whole = e->len > rate * 60 ? (double)e->len : rate * 60;
+    float left = 1.f - (float)(e->pos / (whole * 1.15));
+    cassette(130, 100, 1.12f, u->tape, -ang, left, 1.f, e->rec_track >= 0);
+
+    /* the counter and the state */
+    int rx = 262;
+    char b[64];
+    fmt_time(secs, b, sizeof(b), 1);
+    int cw = dr_text(rx, 34, b, 4, INK, 1.f);
+    if (GLOW) dr_bloom(rx - 12, 22, cw + 24, 52, 4, GLOWC, THEME == 2 ? .7f : 1.1f);
+    const char *st; Col sc = DIM;
+    if (e->rec_track >= 0) { snprintf(b, sizeof(b), "RECORDING TRACK %d", e->rec_track + 1); st = b; sc = RED; }
+    else if (e->shuttle < 0) st = "<< REWIND";
+    else if (e->shuttle > 0) st = "WIND >>";
+    else if (e->playing) { st = "PLAYING"; sc = INK; }
+    else st = "STOPPED";
+    if (e->rec_track >= 0) dr_disc(rx + 4, 79, 4, RED, 0.6f + 0.4f * sinf((float)u->t * 6.f));
+    dr_text(rx + (e->rec_track >= 0 ? 14 : 0), 76, st, 1, sc, 1.f);
+    char tl[24];
+    fmt_time((double)e->len / rate, tl, sizeof(tl), 0);
+    snprintf(b, sizeof(b), "TAPE %s", tl);
+    dr_text_r(SCR_W - 12, 76, b, 1, DIM, 1.f);
+
+    /* loop */
+    char li[16], lo[16];
+    fmt_time((double)e->loop_in / rate, li, sizeof(li), 1);
+    fmt_time((double)e->loop_out / rate, lo, sizeof(lo), 1);
+    if (e->loop_stage == 2) snprintf(b, sizeof(b), "LOOP %s - %s", li, lo);
+    else if (e->loop_stage == 1) snprintf(b, sizeof(b), "LOOP IN %s  (START AGAIN FOR OUT)", li);
+    else snprintf(b, sizeof(b), "NO LOOP");
+    dr_text(rx, 98, b, 1, e->loop_stage ? ACC : DIM, 1.f);
+
+    snprintf(b, sizeof(b), "TAKES %s", e->rec_mode == MODE_ADD ? "ADD ON" : "REPLACE");
+    dr_text(rx, 114, b, 1, e->rec_mode == MODE_ADD ? ACC : DIM, 1.f);
+    if (e->can_undo) {
+        snprintf(b, sizeof(b), "X %s TRACK %d", e->undo_is_redo ? "REDO" : "UNDO", e->undo_track + 1);
+        dr_text_r(SCR_W - 12, 114, b, 1, DIM, 1.f);
+    }
+
+    dr_text(rx, 134, "IN", 1, DIM, 1.f);
+    meter_h(rx + 18, 134, SCR_W - 12 - rx - 18, 7, e->in_peak, ACC);
+    dr_text(rx, 150, "OUT", 1, DIM, 1.f);
+    meter_h(rx + 18, 150, SCR_W - 12 - rx - 18, 7, e->out_peak, DIM);
+    if (e->full) dr_text(rx, 166, "THE TAPE IS FULL", 1, RED, 1.f);
+    else if (u->latency_guessed) dr_text(rx, 166, "TIP: SETUP > MEASURE LATENCY", 1, DIM, 0.8f);
+
+    /* the four tracks along the tape */
+    int ly = 190, lh = 40, lx = 92, lw = SCR_W - lx - 10;
+    double view_len = (double)e->len * 1.08;
+    if (view_len < e->pos * 1.05) view_len = e->pos * 1.05;
+    if (view_len < rate * 12) view_len = rate * 12;
+    if (e->loop_stage == 2) {
+        int a = lx + (int)(e->loop_in / view_len * lw), z = lx + (int)(e->loop_out / view_len * lw);
+        dr_blend(a, ly - 4, z - a, 4 * lh + 8, ACC, 0.09f);
+        dr_vline(a, ly - 4, ly + 4 * lh + 3, ACC, 0.7f);
+        dr_vline(z, ly - 4, ly + 4 * lh + 3, ACC, 0.7f);
+    } else if (e->loop_stage == 1) {
+        int a = lx + (int)(e->loop_in / view_len * lw);
+        dr_vline(a, ly - 4, ly + 4 * lh + 3, ACC, 0.7f);
+    }
+    for (int t = 0; t < NTRK; t++) {
+        int y = ly + t * lh;
+        int sel = t == u->sel;
+        int audible = !e->mute[t];
+        { int any = 0; for (int k = 0; k < NTRK; k++) any |= e->solo[k]; if (any && !e->solo[t]) audible = 0; }
+        if (sel) dr_round(4, y + 1, SCR_W - 8, lh - 2, 4, PANEL, 1.f);
+        if (sel) dr_round_line(4, y + 1, SCR_W - 8, lh - 2, 4, col_scale(TRK[t], .6f), 1.f);
+        char n[4];
+        snprintf(n, sizeof(n), "%d", t + 1);
+        dr_text(12, y + 8, n, 3, audible ? TRK[t] : FAINT, 1.f);
+        if (e->rec_track == t) dr_disc(40, y + 12, 4, RED, 0.6f + 0.4f * sinf((float)u->t * 6.f));
+        if (e->mute[t]) dr_text(34, y + 24, "M", 1, RED, 1.f);
+        if (e->solo[t]) dr_text(44, y + 24, "S", 1, ACC, 1.f);
+        if (e->bench_on[t]) dr_text(34, y + 24, e->mute[t] ? "  B" : "B", 1, TRK[t], 1.f);
+        /* fader and meter */
+        dr_blend(56, y + 6, 4, lh - 12, FAINT, 1.f);
+        int fh = (int)(clampf(e->vol[t] / 1.25f, 0, 1) * (lh - 12));
+        dr_blend(56, y + 6 + (lh - 12) - fh, 4, fh, col_scale(TRK[t], .8f), 1.f);
+        meter_v(64, y + 6, 4, lh - 12, e->peak[t], TRK[t]);
+        dr_blend(lx, y + lh / 2, lw, 1, FAINT, 1.f);
+        lane_wave(t, lx, y + 3, lw, lh - 6, view_len, audible ? TRK[t] : DIM, audible ? 0.85f : 0.3f);
+    }
+    if (e->len == 0 && e->rec_track < 0) {
+        char h[64];
+        snprintf(h, sizeof(h), "A TO RECORD ON TRACK %d", u->sel + 1);
+        dr_text_c(lx + lw / 2 + 10, ly + 2 * lh - 10, "A BLANK TAPE", 2, DIM, 0.9f);
+        dr_text_c(lx + lw / 2 + 10, ly + 2 * lh + 12, h, 1, DIM, 0.9f);
+    }
+    int px = lx + (int)(e->pos / view_len * lw);
+    dr_vline(px, ly - 6, ly + 4 * lh + 5, e->rec_track >= 0 ? RED : INK, 1.f);
+    dr_tri((float)px - 4, (float)ly - 9, (float)px + 4, (float)ly - 9, (float)px, (float)ly - 3, e->rec_track >= 0 ? RED : INK, 1.f);
+
+    hints("A REC   B PLAY/STOP   X UNDO   Y TAKE MODE   START LOOP   L1/R1 WIND   L2/R2 SCREENS");
+}
+
+/* ---------- BENCH ---------- */
+
+static void bench(const UiState *u)
+{
+    const EngineView *e = &u->ev;
+    const BenchSet *b = &u->bench[u->sel];
+    double rate = e->rate;
+    int t = u->sel;
+    char s[96];
+    snprintf(s, sizeof(s), "TRACK %d", t + 1);
+    dr_text(12, 28, s, 2, TRK[t], 1.f);
+    int set = b->out - b->in > e->rate / 20;
+    dr_text(110, 33, b->on ? "LOOPING ON THE BENCH" : set ? "OFF THE BENCH: A PUTS IT BACK" : "PLAIN TAPE: A PUTS IT ON THE BENCH", 1, b->on ? INK : DIM, 1.f);
+
+    /* the waveform, zoomed round its loop */
+    int wx = 12, wy = 52, ww = SCR_W - 24, wh = 150;
+    dr_round(wx - 4, wy - 4, ww + 8, wh + 8, 5, PANEL, 1.f);
+    double v0 = 0, vl = e->len > rate * 4 ? (double)e->len : rate * 4;
+    if (set) {
+        double L = (double)(b->out - b->in), pad = L * 0.5 > rate ? L * 0.5 : rate;
+        v0 = (double)b->in - pad; vl = L + 2 * pad;
+        if (v0 < 0) v0 = 0;
+    }
+    #define BX(p) (wx + (int)(((double)(p) - v0) / vl * ww))
+    dr_blend(wx, wy + wh / 2, ww, 1, FAINT, 1.f);
+    if (set) dr_blend(BX(b->in), wy, BX(b->out) - BX(b->in), wh, TRK[t], b->on ? 0.10f : 0.05f);
+    lane_wave_at(t, wx, wy, ww, wh, v0, vl, b->on ? TRK[t] : DIM, 0.85f);
+    if (set) {
+        long sp = b->in + b->shift;
+        int hx[3] = { BX(b->in), BX(b->out), BX(sp) };
+        const char *hn[3] = { "START", "END", "SPLICE" };
+        for (int k = 0; k < 3; k++) {
+            int on = k == u->bench_handle;
+            Col c = on ? ACC : DIM;
+            if (k < 2) dr_vline(hx[k], wy - 2, wy + wh + 1, c, 1.f);
+            else for (int y = wy; y < wy + wh; y += 6) dr_vline(hx[k], y, y + 3, c, 1.f);
+            dr_tri((float)hx[k] - 4, (float)(wy + wh + 9), (float)hx[k] + 4, (float)(wy + wh + 9), (float)hx[k], (float)(wy + wh + 3), c, 1.f);
+            if (on) dr_text_c(hx[k], wy + wh + 12, hn[k], 1, ACC, 1.f);
+        }
+        if (b->on) { int px = BX(e->bench_src[t]); dr_vline(px, wy - 2, wy + wh + 1, INK, 1.f); }
+    }
+    #undef BX
+
+    /* what it's doing */
+    int iy = 238;
+    float ratio = powf(2.f, b->semi / 12.f);
+    double L = (double)(b->out - b->in) / rate;
+    snprintf(s, sizeof(s), "SPEED X%.2f", ratio); dr_text(14, iy, s, 2, INK, b->on ? 1.f : .4f);
+    snprintf(s, sizeof(s), "%+.2f SEMITONES", b->semi); dr_text(14, iy + 20, s, 1, DIM, 1.f);
+    dr_text(190, iy, b->rev ? "BACKWARDS" : "FORWARDS", 2, b->rev ? ACC : INK, b->on ? 1.f : .4f);
+    snprintf(s, sizeof(s), "LOOP %.2f S, PLAYS IN %.2f S", L, L / ratio); dr_text(190, iy + 20, s, 1, DIM, 1.f);
+
+    /* the four loops going round, drifting against each other */
+    int ry = 312;
+    dr_text(14, ry - 14, "ALL FOUR LOOPS", 1, DIM, 1.f);
+    for (int k = 0; k < NTRK; k++) {
+        float cx = 40.f + k * 70.f, cy = (float)ry + 22.f;
+        int on = e->bench_on[k];
+        dr_ring(cx, cy, 18, on ? TRK[k] : FAINT, 1.f);
+        if (on) {
+            float a = -TAU_F / 4.f + e->bench_phase[k] * TAU_F;
+            dr_line(cx, cy, cx + cosf(a) * 15.f, cy + sinf(a) * 15.f, TRK[k], 1.f, 2.f);
+            dr_disc(cx + cosf(a) * 15.f, cy + sinf(a) * 15.f, 3, INK, 1.f);
+        }
+        char n[4]; snprintf(n, sizeof(n), "%d", k + 1);
+        dr_text_c((int)cx, (int)cy - 3, n, 1, on ? INK : FAINT, 1.f);
+    }
+    dr_text(300, ry + 4, "B PLAY/STOP", 1, DIM, 1.f);
+    dr_text(300, ry + 18, "L1 ON THE DECK: ALL LOOPS", 1, DIM, 1.f);
+    dr_text(300, ry + 30, "LINE UP AGAIN AT THE START", 1, DIM, 1.f);
+    hints("A BENCH  L1/R1 EDGE  " G_LEFT G_RIGHT " MOVE  " G_UP G_DOWN " SPEED  Y 1/2 2  X REVERSE  START PRINT");
+}
+
+/* ---------- FX ---------- */
+
+static void knob(float cx, float cy, float v, Col c, int hot)
+{
+    dr_disc(cx, cy, 11, DEEP, 1.f);
+    dr_ring(cx, cy, 11, hot ? ACC : col_scale(c, .7f), 1.f);
+    float a = TAU_F * (0.375f + 0.75f * v);
+    dr_line(cx, cy, cx + cosf(a) * 9.f, cy + sinf(a) * 9.f, INK, 1.f, 2.f);
+}
+
+static void fxrack(const UiState *u)
+{
+    dr_text(12, 28, u->ev.fx_pre ? "BEFORE THE RECORD HEAD: TAKES GO ONTO TAPE THROUGH THE RACK" : "ON WHAT YOU HEAR: THE TAPE STAYS CLEAN, MIXDOWNS INCLUDE IT", 1, u->ev.fx_pre ? ACC : DIM, 1.f);
+    int pw = 78, gap = 6, x0 = (SCR_W - NPEDAL * pw - (NPEDAL - 1) * gap) / 2, y = 50, ph = 230;
+    for (int i = 0; i < NPEDAL; i++) {
+        int x = x0 + i * (pw + gap), sel = i == u->fx_sel, on = u->fx.on[i];
+        Col body = on ? PANEL : col_mix(PANEL, DEEP, .5f);
+        if (i > 0) dr_hline(x - gap, x, y + 40, FAINT, 1.f);   /* the patch cables */
+        dr_round(x + 2, y + 3, pw, ph, 6, cc(0, 0, 0), .4f);
+        dr_round(x, y, pw, ph, 6, body, 1.f);
+        dr_round_line(x, y, pw, ph, 6, on ? DIM : FAINT, 1.f);
+        if (sel) dr_round_line(x - 2, y - 2, pw + 4, ph + 4, 7, INK, 1.f);
+        dr_disc(x + pw / 2.f, y + 14.f, 4, on ? RED : FAINT, 1.f);
+        if (on) dr_glow(x + pw / 2.f, y + 14.f, 10, INK, .35f);
+        knob(x + pw / 2.f, y + 52.f, u->fx.k1[i], on ? INK : DIM, sel && !u->knob2);
+        dr_text_c(x + pw / 2, y + 68, KNOB_NAMES[i][0], 1, on ? INK : DIM, .85f);
+        knob(x + pw / 2.f, y + 100.f, u->fx.k2[i], on ? INK : DIM, sel && u->knob2);
+        dr_text_c(x + pw / 2, y + 116, KNOB_NAMES[i][1], 1, on ? INK : DIM, .85f);
+        dr_blend(x + 6, y + 136, pw - 12, 22, on ? INK : DIM, 1.f);
+        dr_text_c(x + pw / 2, y + 143, PEDAL_NAMES[i], 1, BG, 1.f);
+        if (i == PD_SMEAR && u->fx.freeze) dr_text_c(x + pw / 2, y + 166, "FROZEN", 1, RED, .7f + .3f * sinf((float)u->t * 4.f));
+        dr_disc(x + pw / 2.f, y + 200.f, 14, on ? DIM : FAINT, 1.f);
+        dr_disc(x + pw / 2.f, y + 200.f, 11, DEEP, 1.f);
+    }
+    int sy = y + ph + 16;
+    char s[96];
+    snprintf(s, sizeof(s), "%s   %s %d%%   %s %d%%", PEDAL_NAMES[u->fx_sel], KNOB_NAMES[u->fx_sel][0], (int)(u->fx.k1[u->fx_sel] * 100 + .5f),
+             KNOB_NAMES[u->fx_sel][1], (int)(u->fx.k2[u->fx_sel] * 100 + .5f));
+    dr_text_c(SCR_W / 2, sy, s, 1, INK, 1.f);
+    dr_text(12, sy + 18, "OUT", 1, DIM, 1.f);
+    meter_h(36, sy + 18, SCR_W - 48, 7, u->ev.out_peak, DIM);
+    hints(G_LEFT G_RIGHT " PEDAL  A ON/OFF  " G_UP G_DOWN " KNOB  Y+" G_UP G_DOWN " 2ND KNOB  X FREEZE  SELECT PLACE");
+}
+
+/* ---------- WEATHER ---------- */
+
+static void trace(int x, int y, int w, int h, const float *hist, int hw, float scale, Col c, float a)
+{
+    float mid = y + h * .5f, px = 0, py = 0;
+    for (int i = 0; i < WX_HIST; i++) {
+        float v = clampf(hist[(hw + i) % WX_HIST] * scale, -1.f, 1.f);
+        float qx = x + (float)i * (w - 1) / (WX_HIST - 1), qy = mid - v * (h * .45f);
+        if (i) dr_line(px, py, qx, qy, c, a, 1.2f);
+        px = qx; py = qy;
+    }
+}
+
+static void weather(const UiState *u)
+{
+    const Weather *w = u->wx;
+    const EngineView *e = &u->ev;
+    if (!w) return;
+    char b[128];
+    float age = store_age(u->tape);
+    dr_text(14, 28, w->on ? "THE WEATHER IS ON" : "CALM: A LETS THE WEATHER IN", 1, w->on ? ACC : DIM, 1.f);
+    snprintf(b, sizeof(b), "THIS TAPE IS %d%% WORN", (int)(age * 100.f + .5f));
+    dr_text_r(SCR_W - 14, 28, b, 1, DIM, 1.f);
+    int y0 = 44, rh = 46, tx = 286, tw = SCR_W - tx - 14;
+    for (int r = 0; r < NWX; r++) {
+        int y = y0 + r * rh, sel = r == u->wx_row;
+        float amt = w->amt[r];
+        if (sel) { dr_round(6, y, SCR_W - 12, rh - 4, 5, PANEL, 1.f); dr_round_line(6, y, SCR_W - 12, rh - 4, 5, col_scale(ACC, .7f), 1.f); }
+        dr_text(16, y + 7, WX_NAMES[r], 2, sel ? INK : DIM, 1.f);
+        dr_text(16, y + 27, WX_ABOUT[r], 1, DIM, sel ? 1.f : .7f);
+        /* the amount */
+        int bx = 194, bw = 80, by = y + 10;
+        dr_blend(bx, by, bw, 6, FAINT, 1.f);
+        dr_blend(bx, by, (int)(amt * bw + .5f), 6, w->on ? ACC : DIM, 1.f);
+        snprintf(b, sizeof(b), amt <= 0.f ? "CALM" : "%d%%", (int)(amt * 100.f + .5f));
+        dr_text(bx, by + 12, b, 1, sel ? INK : DIM, 1.f);
+        if (sel) dr_text_r(bx + bw, by + 12, G_LEFT " " G_RIGHT, 1, DIM, 1.f);
+        /* what it has been doing */
+        int ty = y + 4, th = rh - 12;
+        dr_round(tx, ty, tw, th, 3, DEEP, 1.f);
+        dr_hline(tx + 2, tx + tw - 3, ty + th / 2, FAINT, 1.f);
+        float on = w->on && amt > 0.f;
+        switch (r) {
+        case WX_SPEED:
+            for (int t = 0; t < NTRK; t++) trace(tx + 2, ty, tw - 4, th, w->hs[t], w->hw, 1.f, TRK[t], e->bench_on[t] && on ? .9f : .25f);
+            if (on) { int any = 0; for (int t = 0; t < NTRK; t++) any |= e->bench_on[t]; if (!any) dr_text_c(tx + tw / 2, ty + th / 2 - 3, "NOTHING ON THE BENCH", 1, DIM, .9f); }
+            break;
+        case WX_KNOBS: trace(tx + 2, ty, tw - 4, th, w->hk, w->hw, 1.f, ACC, on ? .9f : .25f); break;
+        case WX_LEVELS: for (int t = 0; t < NTRK; t++) trace(tx + 2, ty, tw - 4, th, w->hl[t], w->hw, 1.f, TRK[t], on && e->used[t] ? .9f : .25f); break;
+        case WX_DROPOUTS:
+            for (int i = 0; i < WX_HIST; i++) {
+                float d = w->hd[(w->hw + i) % WX_HIST];
+                if (d < .02f) continue;
+                int x = tx + 2 + i * (tw - 5) / (WX_HIST - 1);
+                dr_vline(x, ty + th / 2, ty + th / 2 + (int)(d * (th / 2 - 2)), ACC, .9f);
+            }
+            break;
+        case WX_WEAR: {
+            /* oxide coming off: specks along a strip of tape, more as it wears */
+            float wn = e->wx_wear;
+            dr_blend(tx + 6, ty + th / 2 - 3, tw - 12, 6, FAINT, 1.f);
+            unsigned q = 99u;
+            int n = (int)(wn * 140.f);
+            for (int k = 0; k < n; k++) { q = q * 1664525u + 1013904223u; int x = tx + 6 + (int)((q >> 8) % (unsigned)(tw - 12)); int yy = ty + th / 2 - 3 + (int)((q >> 4) % 6u); dr_px(x, yy, INK, .8f); }
+        } break;
+        }
+    }
+    /* the accident */
+    int ay = y0 + NWX * rh + 2;
+    dr_round(6, ay, SCR_W - 12, SCR_H - 22 - ay, 5, PANEL, 1.f);
+    dr_round_line(6, ay, SCR_W - 12, SCR_H - 22 - ay, 5, FAINT, 1.f);
+    dr_round(14, ay + 7, 18, 18, 9, RED, 1.f);
+    dr_glow(23.f, ay + 16.f, 16, INK, .25f);
+    dr_text_c(23, ay + 13, "Y", 1, BG, 1.f);
+    dr_text(40, ay + 9, "ACCIDENT", 2, INK, 1.f);
+    if (u->wx_last && u->wx_last[0]) {
+        snprintf(b, sizeof(b), "%s", u->wx_last);
+        int maxc = (SCR_W - 160) / 6;
+        if ((int)strlen(b) > maxc) b[maxc] = 0;
+        dr_text(146, ay + 13, b, 1, ACC, 1.f);
+    } else dr_text(146, ay + 13, "SOMETHING GOES DIFFERENTLY. NOTHING RECORDED IS TOUCHED.", 1, DIM, 1.f);
+    if (u->wx_undo_n) snprintf(b, sizeof(b), "X UNDO (%d)", u->wx_undo_n); else snprintf(b, sizeof(b), "X UNDO");
+    dr_text(40, ay + 30, b, 1, u->wx_undo_n ? INK : DIM, 1.f);
+    dr_text(146, ay + 30, "SELECT KEEP THE DRIFT AS YOUR SETTINGS", 1, w->on ? INK : DIM, 1.f);
+    hints(G_UP G_DOWN " CHOOSE   " G_LEFT G_RIGHT " AMOUNT   A WEATHER ON/OFF   Y ACCIDENT   X UNDO   SELECT KEEP");
+}
+
+/* ---------- MIXER ---------- */
+
+static void mixer(const UiState *u)
+{
+    const EngineView *e = &u->ev;
+    int sw = 118, x0 = (SCR_W - 4 * sw - 3 * 6) / 2;
+    int anysolo = 0;
+    for (int k = 0; k < NTRK; k++) anysolo |= e->solo[k];
+    for (int t = 0; t < NTRK; t++) {
+        int x = x0 + t * (sw + 6), y = 28;
+        int sel = t == u->sel;
+        int audible = !e->mute[t] && (!anysolo || e->solo[t]);
+        dr_round(x, y, sw, 320, 6, PANEL, 1.f);
+        if (sel) dr_round_line(x, y, sw, 320, 6, TRK[t], 1.f);
+        char n[16];
+        snprintf(n, sizeof(n), "%d", t + 1);
+        dr_text_c(x + sw / 2, y + 10, n, 3, audible ? TRK[t] : FAINT, 1.f);
+        dr_text_c(x + sw / 2, y + 36, e->used[t] ? "RECORDED" : "EMPTY", 1, e->used[t] ? DIM : FAINT, 1.f);
+        /* fader */
+        int fy = y + 58, fh = 170, fx = x + sw / 2 - 18;
+        dr_round(fx - 2, fy, 6, fh, 3, DEEP, 1.f);
+        for (int k = 0; k <= 10; k++) dr_hline(fx - 12, fx - 7, fy + k * fh / 10, FAINT, 1.f);
+        int unity = fy + fh - (int)(1.f / 1.25f * fh);
+        dr_hline(fx - 14, fx - 5, unity, DIM, 1.f);
+        int cy = fy + fh - (int)(clampf(e->vol[t] / 1.25f, 0, 1) * fh);
+        dr_round(fx - 12, cy - 6, 26, 12, 3, sel ? INK : DIM, 1.f);
+        dr_hline(fx - 10, fx + 11, cy, BG, 1.f);
+        meter_v(x + sw / 2 + 14, fy, 8, fh, e->peak[t], TRK[t]);
+        char db[16];
+        float d = e->vol[t] > 0.001f ? 20.f * log10f(e->vol[t]) : -99.f;
+        if (d <= -60.f) snprintf(db, sizeof(db), "OFF"); else snprintf(db, sizeof(db), "%+.1f DB", d);
+        dr_text_c(x + sw / 2, fy + fh + 8, db, 1, DIM, 1.f);
+        /* pan */
+        float pcx = x + sw / 2.f, pcy = y + 270.f;
+        dr_disc(pcx, pcy, 14, DEEP, 1.f);
+        dr_ring(pcx, pcy, 14, (sel && u->pan_mode) ? ACC : FAINT, 1.f);
+        float a = -TAU_F / 4.f + e->pan[t] * TAU_F * 0.375f;
+        dr_line(pcx, pcy, pcx + cosf(a) * 12.f, pcy + sinf(a) * 12.f, INK, 1.f, 2.f);
+        char pn[16];
+        if (fabsf(e->pan[t]) < 0.02f) snprintf(pn, sizeof(pn), "CENTRE");
+        else snprintf(pn, sizeof(pn), "%s %d", e->pan[t] < 0 ? "L" : "R", (int)(fabsf(e->pan[t]) * 100.f + .5f));
+        dr_text_c((int)pcx, (int)pcy + 18, pn, 1, DIM, 1.f);
+        /* mute and solo */
+        dr_round(x + 14, y + 298, 40, 14, 3, e->mute[t] ? RED : FAINT, 1.f);
+        dr_text_c(x + 34, y + 302, "MUTE", 1, e->mute[t] ? BG : DIM, 1.f);
+        dr_round(x + sw - 54, y + 298, 40, 14, 3, e->solo[t] ? ACC : FAINT, 1.f);
+        dr_text_c(x + sw - 34, y + 302, "SOLO", 1, e->solo[t] ? BG : DIM, 1.f);
+    }
+    hints("UP/DOWN LEVEL   Y+LEFT/RIGHT PAN   A MUTE   X SOLO   START BOUNCE   SELECT CLEAR");
+}
+
+/* ---------- SHELF ---------- */
+
+static void shelf(const UiState *u)
+{
+    const int cols = 3, rows = 2;
+    float s = 0.62f;
+    int cw = 160, rh = 118, x0 = (SCR_W - cols * cw) / 2, y0 = 26;
+    int first_row = u->shelf_sel / cols - (u->shelf_sel / cols >= rows ? rows - 1 : 0);
+    if (first_row < 0) first_row = 0;
+    for (int r = 0; r < rows; r++) {
+        int py = y0 + r * rh + 90;
+        dr_blend(10, py, SCR_W - 20, 7, WOOD, 1.f);
+        dr_hline(10, SCR_W - 11, py, FAINT, 1.f);
+        dr_blend(10, py + 7, SCR_W - 20, 3, WOOD2, 1.f);
+    }
+    if (u->shelf_n == 0) {
+        dr_text_c(SCR_W / 2, 120, "NO TAPES YET", 2, DIM, 1.f);
+        dr_text_c(SCR_W / 2, 150, "PRESS Y FOR A NEW ONE", 1, DIM, 1.f);
+    }
+    for (int r = 0; r < rows; r++)
+        for (int c = 0; c < cols; c++) {
+            int i = (first_row + r) * cols + c;
+            if (i >= u->shelf_n) continue;
+            const TapeInfo *ti = &u->shelf[i];
+            int sel = i == u->shelf_sel;
+            float cx = x0 + c * cw + cw / 2.f, cy = y0 + r * rh + rh / 2.f - 12 - (sel ? 6 : 0);
+            int inside = u->tape && u->tape->id == ti->id;
+            if (sel) { dr_glow(cx, cy, 70, ACC, 0.18f); dr_round_line((int)(cx - 68), (int)(cy - 45), 136, 90, 9, ACC, 1.f); }
+            cassette(cx, cy, s, ti, (float)ti->id * 0.7f, 0.6f, 1.f, 0);
+            if (inside) {
+                int w = dr_text_w("IN THE DECK", 1) + 10;
+                dr_round((int)cx - w / 2, (int)cy + 42, w, 12, 3, ACC, 1.f);
+                dr_text_c((int)cx, (int)cy + 45, "IN THE DECK", 1, BG, 1.f);
+            }
+        }
+    /* the chosen tape */
+    int iy = y0 + rows * rh + 4;
+    dr_round(10, iy, SCR_W - 20, SCR_H - 22 - iy, 5, PANEL, 1.f);
+    if (u->shelf_n > 0 && u->shelf_sel < u->shelf_n) {
+        const TapeInfo *ti = &u->shelf[u->shelf_sel];
+        dr_text(22, iy + 10, ti->name, 2, INK, 1.f);
+        char b[96], tl[16];
+        fmt_time((double)ti->len / (ti->rate > 0 ? ti->rate : 48000), tl, sizeof(tl), 0);
+        int nt = 0;
+        for (int k = 0; k < NTRK; k++) if (ti->used & (1 << k)) nt++;
+        int wp = (int)(store_age(ti) * 100.f + .5f);
+        snprintf(b, sizeof(b), "TAPE %d   %s LONG   %d OF 4 TRACKS   PLAYED %d TIME%s%s", ti->id, tl, nt, ti->plays, ti->plays == 1 ? "" : "S",
+                 wp >= 85 ? "   WORN THIN" : wp >= 50 ? "   WELL WORN" : wp >= 20 ? "   A LITTLE WORN" : "");
+        dr_text(22, iy + 32, b, 1, DIM, 1.f);
+        if (ti->loop_on) {
+            char li[16], lo[16];
+            fmt_time((double)ti->loop_in / ti->rate, li, sizeof(li), 1);
+            fmt_time((double)ti->loop_out / ti->rate, lo, sizeof(lo), 1);
+            snprintf(b, sizeof(b), "LOOP %s - %s", li, lo);
+            dr_text(22, iy + 46, b, 1, ACC, 1.f);
+        }
+        snprintf(b, sizeof(b), "%d / %d", u->shelf_sel + 1, u->shelf_n);
+        dr_text_r(SCR_W - 22, iy + 14, b, 1, DIM, 1.f);
+    }
+    hints("A LOAD   Y NEW TAPE   X NEW NAME   SELECT MIXDOWN   START ERASE   D-PAD BROWSE");
+}
+
+/* ---------- SETUP ---------- */
+
+static void setup(const UiState *u)
+{
+    int y = 34;
+    for (int i = 0; i < u->setup_n; i++) {
+        int sel = i == u->setup_row;
+        if (sel) dr_round(14, y - 6, SCR_W - 28, 22, 4, PANEL, 1.f);
+        if (sel) dr_round_line(14, y - 6, SCR_W - 28, 22, 4, col_scale(ACC, .7f), 1.f);
+        dr_text(26, y, u->setup_name[i], 1, sel ? INK : DIM, 1.f);
+        char v[48];
+        snprintf(v, sizeof(v), sel ? G_LEFT " %s " G_RIGHT : "%s", u->setup_val[i]);
+        dr_text_r(SCR_W - 26, y, v, 1, sel ? INK : DIM, 1.f);
+        y += 24;
+    }
+    dr_text(26, y + 4, "IN", 1, DIM, 1.f);
+    meter_h(46, y + 4, SCR_W - 72, 7, u->ev.in_peak, ACC);
+    y += 18;
+    if (u->setup_help) {
+        /* the help, wrapped */
+        int hy = y + 10, maxc = (SCR_W - 56) / 6;
+        const char *s = u->setup_help;
+        while (*s && hy < SCR_H - 30) {
+            int n = (int)strlen(s);
+            if (n > maxc) { n = maxc; while (n > 0 && s[n] != ' ') n--; if (n == 0) n = maxc; }
+            char line[100];
+            snprintf(line, sizeof(line), "%.*s", n, s);
+            dr_text(28, hy, line, 1, DIM, 1.f);
+            s += n;
+            while (*s == ' ') s++;
+            hy += 12;
+        }
+    }
+    hints("UP/DOWN CHOOSE   LEFT/RIGHT CHANGE   A PRESS   HOLD MENU QUIT");
+}
+
+static void backdrop(void);
+
+static void guide(const UiState *u)
+{
+    backdrop();
+    dr_text_c(SCR_W / 2, 26, u->first_time ? "WELCOME TO FERRIC" : "QUICK GUIDE", 2, ACC, 1.f);
+    static const char *L[][2] = {
+        { "PLUG IN", "SYNTH TO THE ADAPTER'S INPUT, HEADPHONES TO ITS OUTPUT" },
+        { "ONCE", "SETUP > MEASURE LATENCY, SO YOUR OVERDUBS LINE UP" },
+        { "", "" },
+        { "LEFT/RIGHT", "CHOOSE A TRACK (1-4)" },
+        { "A", "RECORD ON IT. A AGAIN: STOP RECORDING" },
+        { "B", "PLAY / STOP" },
+        { "X", "UNDO THE LAST TAKE (AGAIN TO REDO)" },
+        { "START", "AT THE START, THEN AT THE END: IT LOOPS" },
+        { "Y", "TAKES REPLACE, OR ADD ON TOP (FOR LAYERING)" },
+        { "L1/R1", "TAP TO JUMP, HOLD TO WIND" },
+        { "UP/DOWN", "TRACK LEVEL.  SELECT: MUTE" },
+        { "L2/R2", "BENCH, FX, MIXER, SHELF (YOUR TAPES), SETUP" },
+        { "MENU", "BACK TO THE DECK.  HOLD: QUIT" },
+    };
+    int y = 64;
+    for (size_t i = 0; i < sizeof(L) / sizeof(L[0]); i++) {
+        if (L[i][0][0]) { dr_text_r(132, y, L[i][0], 1, INK, 1.f); dr_text(146, y, L[i][1], 1, DIM, 1.f); }
+        y += i < 2 ? 16 : 18;
+    }
+    dr_text_c(SCR_W / 2, y + 12, "TAPES SAVE THEMSELVES. ERASED TAPES GO TO THE ERASED FOLDER.", 1, DIM, 1.f);
+    dr_text_c(SCR_W / 2, SCR_H - 30, "PRESS ANY BUTTON", 1, ACC, 0.6f + 0.4f * sinf((float)u->t * 3.f));
+}
+
+static void backdrop(void)
+{
+    dr_blend(0, 0, SCR_W, SCR_H, BG, 1.f);
+    if (THEME == 2) {   /* the blueprint's grid */
+        for (int x = 8; x < SCR_W; x += 16) dr_vline(x, 0, SCR_H - 1, FAINT, x % 64 == 8 ? .55f : .25f);
+        for (int y = 8; y < SCR_H; y += 16) dr_hline(0, SCR_W - 1, y, FAINT, y % 64 == 8 ? .55f : .25f);
+    }
+}
+
+static void backdrop_end(void)
+{
+    if (SCAN < 1.f) dr_scanlines(SCAN);
+    if (THEME == 1) {   /* the faceplate's fine grain (fixed, so it doesn't crawl) */
+        uint32_t *p = dr_pixels();
+        unsigned q = 12345u;
+        for (int i = 0; i < SCR_W * SCR_H; i++) {
+            q = q * 1664525u + 1013904223u;
+            if ((q >> 24) > 18) continue;
+            uint32_t v = p[i];
+            int r = (int)((v >> 16) & 255) - 10, g = (int)((v >> 8) & 255) - 10, b = (int)(v & 255) - 10;
+            p[i] = 0xFF000000u | (uint32_t)(r < 0 ? 0 : r) << 16 | (uint32_t)(g < 0 ? 0 : g) << 8 | (uint32_t)(b < 0 ? 0 : b);
+        }
+    }
+}
+
+void view_draw(uint32_t *fb, const UiState *u)
+{
+    colours();
+    dr_target(fb);
+    backdrop();
+    switch (u->tab) {
+    case TAB_DECK: deck(u); break;
+    case TAB_BENCH: bench(u); break;
+    case TAB_FX: fxrack(u); break;
+    case TAB_WEATHER: weather(u); break;
+    case TAB_MIXER: mixer(u); break;
+    case TAB_SHELF: shelf(u); break;
+    case TAB_SETUP: setup(u); break;
+    }
+    top_bar(u);
+    if (u->guide_open) guide(u);
+    else toast(u);
+    backdrop_end();
+}
+
+void view_splash(uint32_t *fb, float a)
+{
+    colours();
+    dr_target(fb);
+    backdrop();
+    TapeInfo t;
+    memset(&t, 0, sizeof(t));
+    t.seed = 3;
+    snprintf(t.name, sizeof(t.name), "FERRIC");
+    for (int i = 0; i < STRIP_N; i++) t.strip[i] = (uint8_t)(120 + 100 * sinf(i * 0.4f));
+    cassette(SCR_W / 2, 160, 1.3f, &t, 0.3f, 0.7f, a, 0);
+    dr_text_c(SCR_W / 2, 270, "FERRIC", 4, ACC, a);
+    if (GLOW) dr_bloom(SCR_W / 2 - 80, 258, 160, 52, 4, GLOWC, (THEME == 2 ? .7f : 1.1f) * a);
+    dr_text_c(SCR_W / 2, 310, "A FOUR TRACK FOR YOUR POCKET", 1, DIM, a);
+    backdrop_end();
+}

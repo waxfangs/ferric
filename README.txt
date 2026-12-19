@@ -1,0 +1,103 @@
+FERRIC 0.3.0 - a four track tape recorder for the TrimUI Brick Pro.
+
+Plug your synth into the USB adapter, record up to four tracks on a tape,
+loop any part of it, and keep every tape on a shelf.
+
+PUTTING IT ON
+1. Download FERRIC-for-Brick-Pro.zip from the Releases page and unzip it.
+2. Copy the Apps folder onto the SD card (merge if asked).
+3. Plug the USB adapter in, synth into its input, headphones or a speaker
+   into its output. Open FERRIC from Apps.
+
+FIRST TIME
+A one-page guide to the buttons comes up (it's in SETUP > QUICK GUIDE later).
+
+MEASURE THE LATENCY (once)
+On the SETUP screen, choose MEASURE LATENCY. Patch a cable from the adapter's
+output to its input, turn the volume up and press A. FERRIC clicks six times
+and listens for them, so your overdubs land exactly in time with the tape.
+Unplug the cable afterwards, then press any button: your synth is muted
+until you do, so the cable can't howl.
+
+EVERYWHERE
+B             play / stop
+L2 / R2       change screen: DECK, BENCH, FX, WEATHER, MIXER, SHELF, SETUP
+MENU          back to the DECK (hold to quit; your tape is saved)
+
+DECK
+Left / Right  choose a track (1-4)
+Up / Down     that track's level
+A             record on that track (press again to stop recording, the tape keeps playing)
+X             undo the last take (again to redo)
+Y             takes REPLACE what was there, or ADD on top (sound on sound)
+START         loop: press at the start, press at the end, it loops. Again: loop off.
+              You can keep recording while it loops, and add layers with Y.
+SELECT        mute that track
+L1 / R1       tap: jump back / forward (start, loop points, end of tape)
+              hold: rewind / wind forward
+
+BENCH  (tape-loop edits on the track chosen on the DECK)
+A             put the track on the bench: it loops on its own (the deck loop, or
+              2 s around the tape). A again: back to plain tape, settings kept.
+L1 / R1       choose what Left/Right moves: START edge, END edge, or SPLICE
+              (where the loop starts; the join stays put)
+Left / Right  move it (hold to go faster)
+Up / Down     varispeed: pitch moves with speed, like real tape
+Y             1/2 speed, double speed, normal
+X             backwards / forwards
+START         print it onto the track (press twice): along the whole tape, or
+              into the deck loop if one is on. X on the DECK undoes it.
+SELECT        clear the bench for this track
+Benched tracks loop at their own lengths and speeds while the tape rolls, so
+they drift against each other. L1 on the DECK (back to the start) lines them
+all up again. A track on the bench can't be recorded on: print it or take it off.
+
+FX  (six pedals: SATURATE, WOW, ECHO, SMEAR, DECAY, HISS)
+Left / Right  choose a pedal      A        on / off
+Up / Down     its first knob      Hold Y + Up / Down   its second knob
+X             FREEZE: the SMEAR pedal holds what it hears (X again lets go)
+SELECT        where the rack sits: on what you hear (the tape stays clean,
+              mixdowns include it) or before the record head (takes go onto
+              tape through it)
+
+WEATHER  (chance, on purpose)
+Up / Down     choose: SPEED (bench loops wander), KNOBS (pedals turn themselves),
+              LEVELS (tracks swell and fade), DROPOUTS, WEAR (old tapes sound old)
+Left / Right  how much
+A             weather on / calm
+Y             ACCIDENT: a few things go differently (bench loops, pedals, pans,
+              mutes). Nothing recorded is ever touched.
+X             undo the last accident (again for the ones before, up to 16)
+SELECT        KEEP: the drift as it is now becomes your settings (X undoes)
+The drift rides on top of your settings and is never saved into them.
+Mixdowns include the dropouts and wear, not the drift.
+
+MIXER
+Up / Down     level      Hold Y + Left / Right   pan
+A             mute       X                       solo
+START         bounce: mix the other playing tracks onto this one (press twice)
+SELECT        clear this track (press twice; X on the DECK undoes it)
+
+SHELF
+D-pad         browse your tapes
+A             put that tape in the deck
+Y             a new blank tape
+X             a new name for it
+SELECT        mix it down to a stereo WAV in mixdowns/
+START         take it off the shelf (press twice; it goes to erased/, never deleted)
+
+Tapes wear as they're played: on the shelf the labels yellow, the shells
+scuff, corners peel. With WEAR turned up, worn tapes sound it too.
+
+SAVING
+A blank tape you never record on doesn't clutter the shelf. Tapes save themselves whenever the tape stops, and every 45 seconds while it
+plays. Each tape is a folder in tapes/ with its four tracks as WAV files, so you
+can copy them to a computer and keep working in a DAW.
+
+If something goes wrong, ferric-log.txt and launch-log.txt in this folder say what.
+
+FOR TINKERING
+make sim     the tape machine on a PC: timing, loops, undo, saving, weather, every screen
+make brick   the whole app on a pretend Brick: a first session, a second launch,
+             and a run with no adapter that records until the tape is full
+Both run on every push (GitHub Actions) before the Brick build.

@@ -1,0 +1,56 @@
+/* FERRIC - the screens, 512 x 384 (shown 2x on the Brick) */
+#ifndef FERRIC_VIEW_H
+#define FERRIC_VIEW_H
+#include <stdint.h>
+#include "engine.h"
+#include "store.h"
+#include "fx.h"
+#include "weather.h"
+
+enum { TAB_DECK, TAB_BENCH, TAB_FX, TAB_WEATHER, TAB_MIXER, TAB_SHELF, TAB_SETUP, TAB_COUNT };
+extern const char *TAB_NAMES[TAB_COUNT];
+
+#define SETUP_MAX 10
+
+typedef struct {
+    double t;
+    int tab;
+    EngineView ev;
+    int sel;                    /* the selected track */
+    const TapeInfo *tape;       /* the tape in the machine */
+    /* the shelf */
+    const TapeInfo *shelf;
+    int shelf_n, shelf_sel;
+    /* the mixer */
+    int pan_mode;               /* Y held: left/right pans */
+    /* setup */
+    int setup_n, setup_row;
+    const char *setup_name[SETUP_MAX];
+    char setup_val[SETUP_MAX][40];
+    const char *setup_help;
+    /* the bench */
+    BenchSet bench[NTRK];
+    int bench_handle;           /* 0 START edge, 1 END edge, 2 SPLICE (where it starts) */
+    /* the rack */
+    FxParams fx;
+    int fx_sel, knob2;
+    /* the weather */
+    const Weather *wx;
+    int wx_row;
+    const char *wx_last;        /* what the last accident did */
+    int wx_undo_n;              /* how many can be undone */
+    /* asking before something big */
+    const char *confirm;
+    const char *toast; float toast_a;
+    int battery, charging;
+    const char *out_label;
+    int in_ok;
+    int saving;
+    int guide_open, first_time;
+    int latency_guessed;
+} UiState;
+
+void view_draw(uint32_t *fb, const UiState *u);
+void view_splash(uint32_t *fb, float a);
+
+#endif
