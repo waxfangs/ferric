@@ -24,7 +24,6 @@ typedef struct {
     int loop_on;
     long loop_in, loop_out;
     float vol[NTRK], pan[NTRK];
-    float eq_lo[NTRK], eq_hi[NTRK];   /* each track's EQ, dB */
     int mute[NTRK], solo[NTRK];
     unsigned seed;          /* the label's colours and pattern */
     int plays;

@@ -35,7 +35,6 @@ typedef struct {
     int beat_acc;
     int undo_track2;        /* the second track an undo covers (-1: none) */
     const char *undo_what;  /* what the undo takes back: TAKE, CUT, PASTE, BOUNCE... */
-    float eq_lo[NTRK], eq_hi[NTRK];
     int shuttle;            /* -1 rewinding, 1 winding forward, 0 no */
     double pos;             /* where the tape is, in samples */
     float speed;
@@ -92,7 +91,6 @@ void engine_set_silence_stop(float secs);   /* a take started by a sound stops a
 void engine_finish_take(void);
 void engine_set_pair(int on);       /* left input onto the chosen track, right onto its partner (1+2, 3+4) */
 void engine_set_click(int mode, float bpm);
-void engine_set_eq(int trk, float lo_db, float hi_db);
 void engine_tidy(void);             /* call every frame: trims the quiet tail of a take silence ended */
 long engine_copy(int trk, long a, long b);
 long engine_cut(int trk, long a, long b);

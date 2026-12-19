@@ -71,14 +71,6 @@ static const char *u_what = "TAKE";
 
 /* tracks */
 static float vol[NTRK] = { .8f, .8f, .8f, .8f }, pan[NTRK];
-/* each track's EQ, like the Porta One's: a low shelf and a high shelf, in dB */
-static float eq_lo[NTRK], eq_hi[NTRK];
-typedef struct { float b0, b1, b2, a1, a2; } Bq;
-static Bq eq_bq[NTRK][2];           /* a low shelf at 100 Hz, a high shelf at 10 kHz */
-static int eq_flat[NTRK] = { 1, 1, 1, 1 };
-typedef float EqSt[NTRK][4];
-static EqSt eq_st, r_eq_st;
-static float u_eqlo[NTRK], u_eqhi[NTRK];
 static int mute[NTRK], solo[NTRK];
 static float gl[NTRK], gr[NTRK];
 static float peak[NTRK], in_peak, out_peak;
@@ -137,43 +129,6 @@ static void gains(void)
     }
 }
 
-static inline float bq(const Bq *q, float x, float *z)
-{
-    float y = q->b0 * x + z[0];
-    z[0] = q->b1 * x - q->a1 * y + z[1];
-    z[1] = q->b2 * x - q->a2 * y;
-    return y;
-}
-static inline float eqf(int t, float v, EqSt st)
-{
-    if (eq_flat[t]) return v;
-    return bq(&eq_bq[t][1], bq(&eq_bq[t][0], v, &st[t][0]), &st[t][2]);
-}
-/* shelving filters (the audio EQ cookbook), slope 1 */
-static Bq shelf(int high, float f, float db)
-{
-    float A = powf(10.f, db / 40.f), w = 6.2831853f * f / (float)RATE, cw = cosf(w), sw = sinf(w);
-    float al = sw / 2.f * sqrtf(2.f), sa = 2.f * sqrtf(A) * al;
-    float b0, b1, b2, a0, a1, a2;
-    if (!high) {
-        b0 = A * ((A + 1) - (A - 1) * cw + sa); b1 = 2 * A * ((A - 1) - (A + 1) * cw); b2 = A * ((A + 1) - (A - 1) * cw - sa);
-        a0 = (A + 1) + (A - 1) * cw + sa; a1 = -2 * ((A - 1) + (A + 1) * cw); a2 = (A + 1) + (A - 1) * cw - sa;
-    } else {
-        b0 = A * ((A + 1) + (A - 1) * cw + sa); b1 = -2 * A * ((A - 1) + (A + 1) * cw); b2 = A * ((A + 1) + (A - 1) * cw - sa);
-        a0 = (A + 1) - (A - 1) * cw + sa; a1 = 2 * ((A - 1) - (A + 1) * cw); a2 = (A + 1) - (A - 1) * cw - sa;
-    }
-    Bq q = { b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0 };
-    return q;
-}
-static void eq_gains(void)
-{
-    for (int t = 0; t < NTRK; t++) {
-        eq_bq[t][0] = shelf(0, 100.f, eq_lo[t]);
-        eq_bq[t][1] = shelf(1, 10000.f, eq_hi[t]);
-        eq_flat[t] = fabsf(eq_lo[t]) < .01f && fabsf(eq_hi[t]) < .01f;
-    }
-}
-
 int engine_init(int rate, int max_minutes)
 {
     RATE = rate > 0 ? rate : 48000;
@@ -191,7 +146,6 @@ int engine_init(int rate, int max_minutes)
     UB2 = calloc((size_t)CAP + 2, sizeof(int16_t));
     orbuf = calloc((size_t)OR_N * 2, sizeof(int16_t));
     if (!UB || !UB2 || !orbuf) return 0;
-    eq_gains();
     gains();
     return 1;
 }
@@ -440,7 +394,6 @@ void engine_process(float *l, float *r, int n)
                     v = bench_read(T[t], CAP, &bench[t], bph[t], xf, NULL);
                     bph[t] = bench_step(bph[t], st, &bench[t]);
                 } else v = rd(t, pos, xf);
-                v = eqf(t, v, eq_st);
                 if (fabsf(v) > bpk[t]) bpk[t] = fabsf(v);
                 ol += v * gl[t]; orr += v * gr[t];
             }
@@ -657,16 +610,6 @@ void engine_set_click(int mode, float bpm)
     click_mode = mode; click_bpm = bpm < 30.f ? 30.f : bpm > 300.f ? 300.f : bpm;
     unlock();
 }
-void engine_set_eq(int t, float lo, float hi)
-{
-    if (t < 0 || t >= NTRK) return;
-    lock();
-    eq_lo[t] = lo < -15.f ? -15.f : lo > 15.f ? 15.f : lo;
-    eq_hi[t] = hi < -15.f ? -15.f : hi > 15.f ? 15.f : hi;
-    eq_gains();
-    meta_dirty = 1;
-    unlock();
-}
 
 /* after a take that silence ended: its quiet tail goes back to what was on the tape (the main loop calls this) */
 void engine_tidy(void)
@@ -849,8 +792,6 @@ void engine_undo(void)
     long l2 = len; len = u_len; u_len = l2;
     if (u_has_mute) {
         for (int k = 0; k < NTRK; k++) { int m = mute[k]; mute[k] = u_mute[k]; u_mute[k] = m; }
-        for (int k = 0; k < NTRK; k++) { float a = eq_lo[k], b = eq_hi[k]; eq_lo[k] = u_eqlo[k]; eq_hi[k] = u_eqhi[k]; u_eqlo[k] = a; u_eqhi[k] = b; }
-        eq_gains();
         gains();
         meta_dirty = 1;
     }
@@ -902,11 +843,10 @@ int engine_bounce(int target)
     whole_track_undo(target);
     u_what = "BOUNCE";
     u_has_mute = 1;
-    for (int t = 0; t < NTRK; t++) { u_mute[t] = mute[t]; u_eqlo[t] = eq_lo[t]; u_eqhi[t] = eq_hi[t]; }
-    EqSt bst; memset(bst, 0, sizeof(bst));
+    for (int t = 0; t < NTRK; t++) { u_mute[t] = mute[t]; }
     for (long i = 0; i < len; i++) {
         float s = 0.f;
-        for (int t = 0; t < NTRK; t++) if (src[t]) s += eqf(t, (float)(t == target ? UB[i] : T[t][i]) / 32767.f, bst) * g[t] * 32767.f;
+        for (int t = 0; t < NTRK; t++) if (src[t]) s += (float)(t == target ? UB[i] : T[t][i]) * g[t];
         s /= 32767.f;
         if (s > 1.f) s = 1.f;
         if (s < -1.f) s = -1.f;
@@ -916,8 +856,6 @@ int engine_bounce(int target)
     lock();
     for (int t = 0; t < NTRK; t++) if (src[t] && t != target) mute[t] = 1;
     vol[target] = 1.f;
-    for (int t = 0; t < NTRK; t++) if (src[t]) eq_lo[t] = eq_hi[t] = 0.f;   /* the EQ is in the bounce now */
-    eq_gains();
     gains();
     dirty |= 1u << target;
     meta_dirty = 1;
@@ -968,7 +906,6 @@ void engine_view(EngineView *v)
     for (int t = 0; t < NTRK; t++) {
         v->vol[t] = vol[t]; v->pan[t] = pan[t]; v->mute[t] = mute[t]; v->solo[t] = solo[t];
         v->peak[t] = peak[t];
-        v->eq_lo[t] = eq_lo[t]; v->eq_hi[t] = eq_hi[t];
     }
     v->in_peak = in_peak; v->out_peak = out_peak;
     v->rec_mode = rec_mode; v->add_keep = add_keep; v->monitor = monitor;
@@ -1017,8 +954,7 @@ void engine_new_tape(void)
     playing = 0; speed = 0.f; shuttle_dir = 0; stop_pending = 0; pos = 0.0;
     long old = len;
     len = 0; loop_on = 0; loop_stage = 0; loop_in = loop_out = 0; full = 0;
-    for (int t = 0; t < NTRK; t++) { vol[t] = .8f; pan[t] = 0.f; mute[t] = solo[t] = 0; peak[t] = 0.f; eq_lo[t] = eq_hi[t] = 0.f; }
-    eq_gains();
+    for (int t = 0; t < NTRK; t++) { vol[t] = .8f; pan[t] = 0.f; mute[t] = solo[t] = 0; peak[t] = 0.f; }
     gains();
     u_valid = 0; u_trk = -1; u_trk2 = -1; click_anchor = 0; trim_ready = 0;
     memset(bench, 0, sizeof(bench));
@@ -1064,7 +1000,6 @@ int engine_meta_dirty(void)
 void engine_render_begin(void)
 {
     lock();
-    memset(r_eq_st, 0, sizeof(r_eq_st));
     for (int t = 0; t < NTRK; t++) { r_bench[t] = bench[t]; r_bph[t] = 0; }
     unlock();
 }
@@ -1085,7 +1020,6 @@ void engine_render_mix(float *lr, long from, int n)
                 v = bench_read(T[t], CAP, &r_bench[t], r_bph[t], xf, NULL);
                 r_bph[t] = bench_step(r_bph[t], bench_ratio(&r_bench[t]), &r_bench[t]);
             } else v = smp(t, p);
-            v = eqf(t, v, r_eq_st);
             ol += v * a[t]; orr += v * b[t];
         }
         if (ol > 0.9f) ol = 0.9f + 0.1f * tanhf((ol - 0.9f) * 10.f);

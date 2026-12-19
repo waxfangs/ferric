@@ -188,13 +188,12 @@ static long last_sound(int t, long to)
     for (long i = to - 1; i >= 0; i--) if (abs(s[i]) > 160) return i;
     return -1;
 }
-static double rms_out(float *x, long n) { double e = 0; for (long i = 0; i < n; i++) e += (double)x[i] * x[i]; return sqrt(e / (double)n); }
 
-/* two tracks at once, the EQ, the click, copy/cut/paste, and trimming the quiet after a take */
+/* two tracks at once, the click, copy/cut/paste, and trimming the quiet after a take */
 static void new_tools(void)
 {
     EngineView v;
-    printf("two tracks at once, EQ, the click, copy and paste, trimming\n");
+    printf("two tracks at once, the click, copy and paste, trimming\n");
     TapeInfo nt; store_new(&nt);
     engine_new_tape();
     engine_set_monitor(MON_OFF); engine_set_motor(0); engine_set_rec_mode(MODE_REPLACE);
@@ -219,22 +218,6 @@ static void new_tools(void)
     check(fabs(rms(0, 0, 2 * SR) - a) < 1e-6 && fabs(rms(1, 0, 2 * SR) - b) < 1e-6, "and X again brings both back");
     engine_set_pair(0);
 
-    /* EQ: a 14 kHz tone and a 40 Hz tone on track 3, heard through the mixdown */
-    int16_t *t2 = engine_track(2);
-    for (long i = 0; i < SR; i++) t2[i] = (int16_t)(8000 * sinf(6.2831853f * 14000.f * (float)i / SR));
-    for (long i = SR; i < 2 * SR; i++) t2[i] = (int16_t)(8000 * sinf(6.2831853f * 40.f * (float)i / SR));
-    engine_set_mute(0, 1); engine_set_mute(1, 1); engine_set_mute(3, 1);
-    float *buf = malloc(sizeof(float) * 2 * SR);
-    double hiF, hiC, loF, loB;
-    engine_set_eq(2, 0, 0); engine_render_begin(); engine_render_mix(buf, SR / 4, SR / 2); hiF = rms_out(buf, SR);
-    engine_render_begin(); engine_render_mix(buf, SR + SR / 4, SR / 2); loF = rms_out(buf, SR);
-    engine_set_eq(2, 0, -12); engine_render_begin(); engine_render_mix(buf, SR / 4, SR / 2); hiC = rms_out(buf, SR);
-    engine_set_eq(2, 9, 0); engine_render_begin(); engine_render_mix(buf, SR + SR / 4, SR / 2); loB = rms_out(buf, SR);
-    printf("  14 kHz with HIGH -12: x%.2f.  40 Hz with LOW +9: x%.2f\n", hiC / hiF, loB / loF);
-    check(hiC / hiF < 0.4, "HIGH EQ down takes the top off");
-    check(loB / loF > 2.0, "LOW EQ up lifts the bottom");
-    engine_set_eq(2, 0, 0);
-    free(buf);
     for (int k = 0; k < NTRK; k++) engine_set_mute(k, 0);
 
     /* copy, paste, cut */

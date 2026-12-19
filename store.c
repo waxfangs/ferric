@@ -61,7 +61,7 @@ static int write_info(const TapeInfo *t)
             t->name, t->created, t->len, t->rate, t->loop_on, t->loop_in, t->loop_out, t->seed, t->plays, t->used);
     fprintf(f, "worn %.2f\ntouched %ld\n", t->worn, t->touched);
     for (int k = 0; k < NTRK; k++)
-        fprintf(f, "track%d %.3f %.3f %d %d %.1f %.1f\n", k + 1, t->vol[k], t->pan[k], t->mute[k], t->solo[k], t->eq_lo[k], t->eq_hi[k]);
+        fprintf(f, "track%d %.3f %.3f %d %d\n", k + 1, t->vol[k], t->pan[k], t->mute[k], t->solo[k]);
     for (int k = 0; k < NTRK; k++) {
         const BenchSet *b = &t->bench[k];
         if (b->on || b->out > b->in) fprintf(f, "bench%d %d %d %ld %ld %ld %.2f\n", k + 1, b->on, b->rev, b->in, b->out, b->shift, b->semi);
@@ -103,7 +103,7 @@ static int read_info(int id, TapeInfo *t)
         /* older tapes also have fxpre, sends, weather, fx1-6 and wx1-5 (the rack and the weather, now gone): skipped */
         else if (!strncmp(k, "track", 5)) {
             int n = atoi(k + 5) - 1;
-            if (n >= 0 && n < NTRK) { t->eq_lo[n] = t->eq_hi[n] = 0.f; sscanf(v, "%f %f %d %d %f %f", &t->vol[n], &t->pan[n], &t->mute[n], &t->solo[n], &t->eq_lo[n], &t->eq_hi[n]); }
+            if (n >= 0 && n < NTRK) sscanf(v, "%f %f %d %d", &t->vol[n], &t->pan[n], &t->mute[n], &t->solo[n]);   /* older tapes add an EQ (gone): ignored */
         } else if (!strncmp(k, "bench", 5)) {
             int n = atoi(k + 5) - 1;
             BenchSet *b = n >= 0 && n < NTRK ? &t->bench[n] : NULL;
@@ -275,7 +275,7 @@ int store_load(int id, TapeInfo *t)
     if (t->len > len) len = t->len < v.cap ? t->len : v.cap;   /* silence at the end counts too */
     engine_loaded(len);
     for (int k = 0; k < NTRK; k++) {
-        engine_set_vol(k, t->vol[k]); engine_set_pan(k, t->pan[k]); engine_set_eq(k, t->eq_lo[k], t->eq_hi[k]);
+        engine_set_vol(k, t->vol[k]); engine_set_pan(k, t->pan[k]);
         engine_set_mute(k, t->mute[k]); engine_set_solo(k, t->solo[k]);
     }
     engine_loop_set(t->loop_on, t->loop_in, t->loop_out);
@@ -296,7 +296,6 @@ void store_capture(TapeInfo *t)
     t->used = 0;
     for (int k = 0; k < NTRK; k++) {
         t->vol[k] = v.vol[k]; t->pan[k] = v.pan[k]; t->mute[k] = v.mute[k]; t->solo[k] = v.solo[k];
-        t->eq_lo[k] = v.eq_lo[k]; t->eq_hi[k] = v.eq_hi[k];
         if (v.used[k]) t->used |= 1 << k;
         engine_bench_get(k, &t->bench[k]);
     }
