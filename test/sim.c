@@ -534,17 +534,12 @@ static void weather_tests(void)
     for (int k = 0; k < NTRK; k++) { BenchSet z = { 0 }; engine_bench_set(k, &z); engine_set_mute(k, 0); engine_set_pan(k, 0); }
     fx_defaults(&fx); engine_fx_set(&fx);
 
-    /* tapes wear as they are played */
+    /* the play count is kept with the tape */
     TapeInfo tw; store_new(&tw);
-    float a0 = store_age(&tw);
-    tw.plays = 10; tw.worn = 20.f;
-    float a1 = store_age(&tw);
-    tw.plays = 60; tw.worn = 120.f;
-    float a2 = store_age(&tw);
+    tw.plays = 60;
     store_save(&tw, 0); store_wait();
     TapeInfo tb; store_load(tw.id, &tb);
-    check(a0 == 0.f && a1 > 0.3f && a2 > 0.9f && a2 <= 1.f, "a tape wears with plays and minutes played");
-    check(tb.plays == 60 && fabsf(tb.worn - 120.f) < 0.01f, "the wear is saved with the tape");
+    check(tb.plays == 60, "the play count is saved with the tape");
     engine_set_motor(1);
 }
 

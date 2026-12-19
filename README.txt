@@ -41,14 +41,12 @@ START         loop: press at the start, press at the end, it loops. Again: loop 
               You can keep recording while it loops, and add layers with Y.
 SELECT        TAPE TOOLS:
                 MUTE the track
-                SET THE ZERO HERE / BACK TO THE ZERO (like the counter's zero
-                  return; L1 stops at the zero too)
+                SET THE ZERO HERE (like the counter's zero return: L1 stops there)
                 COPY / CUT THE LOOP: the stretch between the loop points, on the
                   chosen track. PASTE ONTO TRACK n HERE lays it from where the
                   tape is, on any track or any tape (on top, when takes ADD ON).
                   X undoes a cut or a paste.
                 CLEAR TRACK n (asks first: A again; X undoes)
-                WHAT THE BUTTONS DO
 L1 / R1       tap: jump back / forward (start, zero, loop points, end of tape)
               hold: rewind / wind forward
 Under the meters, the click's tempo shows while the click is on.
@@ -86,9 +84,6 @@ X             a new name for it
 SELECT        more: COPY THIS TAPE (try something wild on the copy), MIX IT DOWN
               to a stereo WAV, BRING BACK THE LAST ERASED
 START         take it off the shelf (press twice; it goes to erased/, never deleted)
-
-Tapes wear as they're played: on the shelf the labels yellow, the shells
-scuff, corners peel.
 
 SETUP also has
 SOUND STARTS A TAKE AT  how loud the first sound has to be. Set it just above

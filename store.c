@@ -423,14 +423,6 @@ int store_erase(int id)
     return rename(from, to) == 0;
 }
 
-/* plays and minutes on the heads both wear a tape: a few plays show, fifty is worn to bits */
-float store_age(const TapeInfo *t)
-{
-    if (!t) return 0.f;
-    float x = 0.04f * (float)t->plays + 0.03f * t->worn;
-    return x <= 0.f ? 0.f : 1.f - expf(-x);
-}
-
 /* ---------- the shelf ---------- */
 
 int store_copy(const TapeInfo *src, TapeInfo *made)

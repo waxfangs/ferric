@@ -55,7 +55,6 @@ void store_wait(void);
 const char *store_last_result(void);            /* what the last background job did, for the screen */
 int  store_erase(int id);
 void store_name(unsigned seed, char *out, int n);
-float store_age(const TapeInfo *t);            /* how worn it is, 0 (new) .. 1 (played to bits) */
 
 /* the shelf */
 int  store_copy(const TapeInfo *src, TapeInfo *made);   /* a new tape with the same sound (copies in the background) */

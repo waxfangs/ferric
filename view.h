@@ -45,7 +45,6 @@ typedef struct {
     /* the shelf's menu (SELECT) */
     int menu_open, menu_row, menu_n;
     const char *menu_items[8];
-    int shelf_sort;                     /* 0 newest first, 1 last played first */
     int previewing;                     /* a quick listen is playing */
     int rec_wait;                       /* A arms (waits for sound) rather than recording now */
     float trig_db;                      /* how loud the sound that starts an armed take is */

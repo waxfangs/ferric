@@ -133,7 +133,6 @@ static void colours_(void)
     WOOD2 = cc(.11f, .055f, .03f);
 }
 
-static float rnd_u(unsigned *r) { *r = *r * 1664525u + 1013904223u; return (float)((*r >> 8) & 0xffff) / 65535.f; }
 static unsigned mixh(unsigned h) { h ^= h >> 16; h *= 0x7feb352dU; h ^= h >> 15; h *= 0x846ca68bU; h ^= h >> 16; return h; }
 static float clampf(float v, float a, float b) { return v < a ? a : v > b ? b : v; }
 
@@ -169,34 +168,20 @@ static void reel(float x, float y, float s, float pack, float ang, Col tape, Col
     dr_disc(x, y, 2.2f * s, col_scale(hub, 0.3f), 1.f);
 }
 
-/* centre cx,cy; s = 1 is 200 x 128. The more a tape has been played, the more it shows:
- * the label yellows and stains, the colours fade, the shell scuffs, a corner peels,
- * the window clouds, and in the end a loop of tape hangs out. */
+/* centre cx,cy; s = 1 is 200 x 128 */
 static void cassette(float cx, float cy, float s, const TapeInfo *ti, float ang, float left, float alpha, int recording)
 {
     unsigned h = mixh(ti ? ti->seed : 7u);
-    float wear = store_age(ti);
     const float *sh = SHELLS[h % NSHELL], *st = STRIPES[(h >> 5) % NSHELL];
     Col shell = cc(sh[0], sh[1], sh[2]), stripe = cc(st[0], st[1], st[2]);
     float lum = sh[0] * .3f + sh[1] * .59f + sh[2] * .11f;
     Col edge = lum > .5f ? col_scale(shell, .7f) : col_mix(shell, cc(.94f, .90f, .81f), .25f);
-    Col label = col_mix(cc(.93f, .90f, .82f), cc(.80f, .69f, .48f), .65f * wear);
-    stripe = col_mix(stripe, label, .55f * wear);
-    shell = col_mix(shell, cc(.45f, .42f, .38f), .18f * wear);
+    Col label = cc(.93f, .90f, .82f);
     int W = (int)(200 * s), H = (int)(128 * s);
     int x0 = (int)(cx - W / 2), y0 = (int)(cy - H / 2);
     dr_round(x0 + (int)(3 * s), y0 + (int)(4 * s), W, H, (int)(8 * s), cc(0, 0, 0), 0.45f * alpha);
     dr_round(x0, y0, W, H, (int)(8 * s), shell, alpha);
     dr_round_line(x0, y0, W, H, (int)(8 * s), edge, 0.8f * alpha);
-    /* scuffs on the shell */
-    unsigned r = h * 2654435761u + 1u;
-    #define RND() rnd_u(&r)
-    int nscuff = (int)(wear * 18.f);
-    Col scuff = lum > .5f ? col_scale(shell, .62f) : col_mix(shell, cc(1, 1, 1), .35f);
-    for (int k = 0; k < nscuff; k++) {
-        float px = cx + (RND() - .5f) * 190 * s, py = cy + (RND() - .5f) * 118 * s, a = RND() * 3.1416f, l = (2.f + 7.f * RND()) * s;
-        dr_line(px, py, px + cosf(a) * l, py + sinf(a) * l, scuff, (.35f + .4f * RND()) * alpha, 1.f);
-    }
     /* the bottom, where the heads go */
     float by = cy + 36 * s;
     dr_tri(cx - 70 * s, cy + 64 * s, cx - 56 * s, by, cx + 56 * s, by, edge, 0.5f * alpha);
@@ -211,12 +196,6 @@ static void cassette(float cx, float cy, float s, const TapeInfo *ti, float ang,
     dr_round(lx, ly, lw, lh, (int)(3 * s), label, alpha);
     dr_blend(lx, (int)(cy - 34 * s), lw, (int)(10 * s), stripe, alpha);
     dr_blend(lx, (int)(cy + 14 * s), lw, (int)(4 * s), stripe, 0.8f * alpha);
-    if (wear > .15f) {   /* stains and creases */
-        int nst = (int)(wear * 4.f);
-        for (int k = 0; k < nst; k++) dr_ellipse(lx + RND() * lw, ly + RND() * lh, (4.f + 9.f * RND()) * s, (3.f + 6.f * RND()) * s, cc(.55f, .42f, .25f), (.10f + .12f * wear) * alpha);
-        int ncr = (int)(wear * 3.f);
-        for (int k = 0; k < ncr; k++) { float ya = ly + RND() * lh, yb = ly + RND() * lh; dr_line((float)lx, ya, (float)(lx + lw), yb, col_scale(label, .8f), .35f * alpha, 1.f); }
-    }
     if (ti) {
         int ts = s >= 1.6f ? 2 : 1;
         char nm[32];
@@ -242,20 +221,6 @@ static void cassette(float cx, float cy, float s, const TapeInfo *ti, float ang,
     reel(cx - 30 * s, cy - 7 * s, s * 0.82f, clampf(left, 0, 1), ang, tape, cc(.92f, .90f, .86f));
     reel(cx + 30 * s, cy - 7 * s, s * 0.82f, clampf(1.f - left, 0, 1), ang + 0.6f, tape, cc(.92f, .90f, .86f));
     dr_round_line(wx, wy, ww, wh, (int)(12 * s), cc(.5f, .5f, .5f), 0.4f * alpha);
-    if (wear > .3f) dr_round(wx, wy, ww, wh, (int)(12 * s), cc(.75f, .70f, .62f), (wear - .3f) * .22f * alpha);   /* the window clouds */
-    if (wear > .4f) {   /* a corner of the label lifts */
-        float c = (wear - .4f) * 22.f * s, ax = (float)(lx + lw), ay = (float)ly;
-        dr_tri(ax - c, ay, ax, ay, ax, ay + c, shell, alpha);
-        dr_tri(ax - c, ay, ax, ay + c, ax - c * .9f, ay + c * .9f, col_scale(label, .75f), alpha);
-    }
-    if (wear > .85f) {   /* played to bits: a loop of tape hangs out */
-        Col tp = cc(.30f, .19f, .12f);
-        float bx = cx + 12 * s, by2 = cy + 64 * s;
-        dr_line(bx, by2, bx + 4 * s, by2 + 9 * s, tp, alpha, 1.5f * s);
-        dr_line(bx + 4 * s, by2 + 9 * s, bx + 14 * s, by2 + 7 * s, tp, alpha, 1.5f * s);
-        dr_line(bx + 14 * s, by2 + 7 * s, bx + 18 * s, by2, tp, alpha, 1.5f * s);
-    }
-    #undef RND
     if (recording) dr_disc(cx + 74 * s, cy - 40 * s, 4 * s, RED, alpha * (0.6f + 0.4f * sinf((float)ang * 3.f)));
 }
 
@@ -876,10 +841,8 @@ static void shelf(const UiState *u)
         fmt_time((double)ti->len / (ti->rate > 0 ? ti->rate : 48000), tl, sizeof(tl), 0);
         int nt = 0;
         for (int k = 0; k < NTRK; k++) if (ti->used & (1 << k)) nt++;
-        int wp = (int)(store_age(ti) * 100.f + .5f);
-        const char *wtxt = wp >= 85 ? "   WORN THIN" : wp >= 50 ? "   WELL WORN" : wp >= 20 ? "   A LITTLE WORN" : "";
-        if (nt == 0) snprintf(b, sizeof(b), "TAPE %d   BLANK   PLAYED %d TIME%s%s", ti->id, ti->plays, ti->plays == 1 ? "" : "S", wtxt);
-        else snprintf(b, sizeof(b), "TAPE %d   %s LONG   %d OF 4 TRACKS   PLAYED %d TIME%s%s", ti->id, tl, nt, ti->plays, ti->plays == 1 ? "" : "S", wtxt);
+        if (nt == 0) snprintf(b, sizeof(b), "TAPE %d   BLANK", ti->id);
+        else snprintf(b, sizeof(b), "TAPE %d   %s LONG   %d OF 4 TRACKS", ti->id, tl, nt);
         dr_text(22, iy + 34, b, TXT_M, DIM, 1.f);
         if (ti->loop_on) {
             char li[16], lo[16];
@@ -890,7 +853,6 @@ static void shelf(const UiState *u)
         }
         snprintf(b, sizeof(b), "%d / %d", u->shelf_sel + 1, u->shelf_n);
         dr_text_r(SCR_W - 22, iy + 7, b, TXT_M, DIM, 1.f);
-        dr_text_r(SCR_W - 22, iy + 19, u->shelf_sort ? "LAST PLAYED FIRST" : "NEWEST FIRST", TXT_M, DIM, 1.f);
         if (u->previewing) dr_text_r(SCR_W - 22, iy + 48, "LISTENING...", TXT_M, ACC, .6f + .4f * sinf((float)u->t * 4.f));
         /* which tracks have something on them, and the sound's shape along the tape */
         int ty = SCR_H - 22 - 26;

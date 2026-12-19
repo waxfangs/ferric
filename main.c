@@ -61,7 +61,6 @@ static int cal_guard;          /* after measuring: the input stays silent until 
 static int dirty;
 static double dirty_t;
 static int pocket;             /* the screen dark, the buttons locked (L1 + R1 wakes it) */
-static int shelf_sort;         /* 0 newest first, 1 last played first */
 static int look;               /* SETUP > LOOK: which of the four looks (see view.c) */
 
 static void trim_ws(char *s)
@@ -129,7 +128,6 @@ static void load_state(void)
         else if (!strcmp(k, "output")) snprintf(out_key, sizeof(out_key), "%s", v);
         else if (!strcmp(k, "longest")) max_minutes = atoi(v);
         else if (!strcmp(k, "seen_guide")) seen_guide = atoi(v);
-        else if (!strcmp(k, "shelf_sort")) shelf_sort = atoi(v) ? 1 : 0;
         else if (!strcmp(k, "look")) look = atoi(v);
     }
     fclose(f);
@@ -148,7 +146,7 @@ static void save_state(void)
                "cal_frames %ld\ncal_cushion %ld\ntrim %ld\nlongest %d\nseen_guide %d\n",
             tab, sel, tape_id, in_gain_db, level_db, add_keep, monitor, motor, rec_mode, cal_frames, cal_cushion, trim, max_minutes, seen_guide);
     if (out_key[0]) fprintf(f, "output %s\n", out_key);
-    fprintf(f, "shelf_sort %d\nlook %d\n", shelf_sort, look);
+    fprintf(f, "look %d\n", look);
     fprintf(f, "rec_wait %d\ntrigger %.0f\nsilence %.0f\n", rec_wait, trig_db, silence_s);
     fprintf(f, "pair %d\nclick %d\nbpm %.0f\n", pair_in, click_mode, bpm);
     if (fclose(f) == 0) rename("state.txt.tmp", "state.txt");
@@ -197,19 +195,6 @@ static void refresh_shelf(void)
     store_wait();
     shelf_n = store_list(shelf_list, MAX_TAPES);
     for (int i = 0; i < shelf_n; i++) if (shelf_list[i].id == cur.id) { store_capture(&cur); cur.has_sound = 0; shelf_list[i] = cur; }
-    if (shelf_sort) {   /* last played first; never-played tapes by when they were made */
-        for (int i = 1; i < shelf_n; i++) {
-            TapeInfo x = shelf_list[i];
-            long kx = x.touched > x.created ? x.touched : x.created;
-            int j = i - 1;
-            while (j >= 0) {
-                long kj = shelf_list[j].touched > shelf_list[j].created ? shelf_list[j].touched : shelf_list[j].created;
-                if (kj >= kx) break;
-                shelf_list[j + 1] = shelf_list[j]; j--;
-            }
-            shelf_list[j + 1] = x;
-        }
-    }
     if (shelf_sel >= shelf_n) shelf_sel = shelf_n > 0 ? shelf_n - 1 : 0;
 }
 
@@ -727,19 +712,17 @@ static const char *trk_name(int t)
 }
 
 /* the deck's TAPE TOOLS (SELECT) */
-enum { D_MUTE, D_ZERO, D_RTZ, D_COPY, D_CUT, D_PASTE, D_CLEAR, D_GUIDE, D_COUNT };
+enum { D_MUTE, D_ZERO, D_COPY, D_CUT, D_PASTE, D_CLEAR, D_COUNT };
 static char dmenu_items[D_COUNT][48];
 static void dmenu_labels(void)
 {
     EngineView v; engine_view(&v);
     snprintf(dmenu_items[D_MUTE], 48, "%s TRACK %d", v.mute[sel] ? "UNMUTE" : "MUTE", sel + 1);
     snprintf(dmenu_items[D_ZERO], 48, "SET THE ZERO HERE");
-    snprintf(dmenu_items[D_RTZ], 48, "BACK TO THE ZERO");
     snprintf(dmenu_items[D_COPY], 48, "COPY THE LOOP ON TRACK %d", sel + 1);
     snprintf(dmenu_items[D_CUT], 48, "CUT THE LOOP FROM TRACK %d", sel + 1);
     snprintf(dmenu_items[D_PASTE], 48, "PASTE ONTO TRACK %d HERE", sel + 1);
     snprintf(dmenu_items[D_CLEAR], 48, "CLEAR TRACK %d...", sel + 1);
-    snprintf(dmenu_items[D_GUIDE], 48, "WHAT THE BUTTONS DO");
 }
 static void dmenu_do(int m)
 {
@@ -748,10 +731,6 @@ static void dmenu_do(int m)
     switch (m) {
     case D_MUTE: engine_set_mute(sel, !v.mute[sel]); say("TRACK %d %s", sel + 1, v.mute[sel] ? "ON" : "MUTED"); break;
     case D_ZERO: zero_pos = v.pos; say("ZERO AT %d:%04.1f. L1 JUMPS BACK TO IT", (int)(v.pos / r) / 60, fmod(v.pos / r, 60.0)); break;
-    case D_RTZ:
-        if (zero_pos < 0) { say("NO ZERO YET: SET THE ZERO HERE FIRST"); break; }
-        engine_locate(zero_pos); say("BACK TO THE ZERO");
-        break;
     case D_COPY: case D_CUT: {
         if (v.loop_stage != 2) { say("SET A LOOP FIRST (START, THEN START AGAIN): IT MARKS WHAT TO %s", m == D_COPY ? "COPY" : "CUT"); break; }
         if (!v.used[sel]) { say("TRACK %d IS EMPTY", sel + 1); break; }
@@ -773,7 +752,6 @@ static void dmenu_do(int m)
         if (!v.used[sel]) { say("TRACK %d IS ALREADY EMPTY", sel + 1); break; }
         ask(C_CLEAR, B_A, "CLEAR TRACK %d? A AGAIN (X ON THE DECK UNDOES)", sel + 1);
         break;
-    case D_GUIDE: guide_open = 1; guide_page = 0; break;
     }
 }
 
@@ -902,7 +880,7 @@ static void tab_press(int b, double now)
             engine_view(&v);
             say(v.loop_stage == 1 ? "LOOP IN: START AGAIN AT THE END" : v.loop_stage == 2 ? "LOOPING" : "LOOP OFF");
             break;
-        case B_SELECT: dmenu_open = 1; dmenu_row = 0; dmenu_labels(); break;
+        case B_SELECT: dmenu_open = 1; dmenu_labels(); break;
         default: break;
         }
         break;
@@ -947,7 +925,7 @@ static void tab_press(int b, double now)
         case B_X: engine_set_solo(sel, !v.solo[sel]); break;
         case B_Y: y_used = 0; break;
         case B_START: ask(C_BOUNCE, B_START, "BOUNCE THE OTHER TRACKS ONTO TRACK %d? START AGAIN", sel + 1); break;
-        case B_SELECT: dmenu_open = 1; dmenu_row = 0; dmenu_labels(); break;
+        case B_SELECT: dmenu_open = 1; dmenu_labels(); break;
         default: break;
         }
         break;
@@ -998,7 +976,7 @@ static void tab_press(int b, double now)
                 EngineView v2; engine_view(&v2);
                 long got = store_import(wavs[wav_sel], sel, (long)v2.pos);
                 if (got > 0) say("ON TRACK %d: %.1f S (X ON THE DECK UNDOES)", sel + 1, (double)got / acfg.rate);
-                else if (got == -1) say("ONLY 16-BIT WAVS, SORRY");
+                else if (got == -1) say("CAN'T READ THAT KIND OF FILE: WAV OR AIFF ONLY");
                 else if (got == -2) say("TRACK %d IS ON THE BENCH: TAKE IT OFF FIRST", sel + 1);
                 else say("CAN'T READ THAT WAV");
                 nlog("brought in %s onto track %d: %ld", wavs[wav_sel], sel + 1, got);
@@ -1266,7 +1244,6 @@ int main(int argc, char **argv)
     nlog("FERRIC %s", VERSION);
     load_config();
     load_state();
-    shelf_sort = 0;
     if (strcmp(audio_driver, "auto") != 0) setenv("SDL_AUDIODRIVER", audio_driver, 1);
     if (out_key[0] && !strcmp(acfg.out_dev, "auto")) snprintf(acfg.out_dev, sizeof(acfg.out_dev), "%s", out_key);
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER | SDL_INIT_JOYSTICK) != 0) {
@@ -1329,7 +1306,6 @@ int main(int argc, char **argv)
     while (running) {
         engine_tidy();
         double now = clock_now();
-        double dt = now - last;
         last = now;
         poll_events();
         held_buttons(now);
@@ -1363,13 +1339,6 @@ int main(int argc, char **argv)
         cur_latency = (cal_frames > 0 ? cal_frames + (as.cushion - cal_cushion) : as.latency_frames) + trim;
         if (cur_latency < 0) cur_latency = 0;
         engine_set_latency(cur_latency);
-
-        if (v.playing && v.speed > 0.f && dt < 0.5) {
-            static float worn_unsaved;
-            cur.worn += (float)(dt / 60.0) * fminf(v.speed, 1.f);
-            worn_unsaved += (float)dt;
-            if (worn_unsaved > 30.f) { worn_unsaved = 0.f; pending_meta = 1; }
-        }
 
         /* keeping the tape safe */
         pending_tracks |= engine_take_dirty();
@@ -1451,7 +1420,7 @@ int main(int argc, char **argv)
         u.pocket = pocket;
         u.menu_open = menu_open; u.menu_row = menu_row; u.menu_n = M_COUNT;
         for (int i = 0; i < M_COUNT; i++) u.menu_items[i] = MENU_ITEMS[i];
-        u.shelf_sort = shelf_sort; u.previewing = previewing;
+        u.previewing = previewing;
         u.rec_wait = rec_wait; u.trig_db = trig_db;
         u.guide_page = guide_page; u.pair_in = pair_in; u.bpm = bpm;
         u.mix_knob = mix_knob; u.zero_pos = zero_pos;
