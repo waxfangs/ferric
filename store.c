@@ -400,17 +400,6 @@ int store_busy(void) { return __atomic_load_n(&busy, __ATOMIC_ACQUIRE); }
 void store_wait(void) { if (started) { pthread_join(th, NULL); started = 0; } }
 const char *store_last_result(void) { return result; }
 
-int store_erase(int id)
-{
-    store_wait();
-    char from[64], to[96];
-    folder(id, from, sizeof(from));
-    snprintf(to, sizeof(to), "erased/tape-%04d", id);
-    struct stat st;
-    if (stat(to, &st) == 0) snprintf(to, sizeof(to), "erased/tape-%04d-%ld", id, (long)time(NULL));
-    return rename(from, to) == 0;
-}
-
 /* ---------- the shelf ---------- */
 
 int store_copy(const TapeInfo *src, TapeInfo *made)
@@ -447,58 +436,27 @@ static void rm_tape(const char *dir)
     rmdir(dir);
 }
 
-int store_erased_count(void)
-{
-    DIR *d = opendir("erased");
-    if (!d) return 0;
-    int n = 0; struct dirent *e;
-    while ((e = readdir(d))) if (!strncmp(e->d_name, "tape-", 5)) n++;
-    closedir(d);
-    return n;
-}
-
-int store_purge(void)
+/* delete a tape for good (and anything an older FERRIC left in erased/) */
+int store_erase(int id)
 {
     store_wait();
-    DIR *d = opendir("erased");
-    if (!d) return 0;
-    int n = 0; struct dirent *e;
-    while ((e = readdir(d))) {
-        if (strncmp(e->d_name, "tape-", 5)) continue;   /* only what erase put there */
-        char p[300]; snprintf(p, sizeof(p), "erased/%.250s", e->d_name);
-        rm_tape(p); n++;
-    }
-    closedir(d);
-    return n;
-}
-
-int store_unerase(void)
-{
-    store_wait();
-    DIR *d = opendir("erased");
-    if (!d) return 0;
-    struct dirent *e;
-    char best[300] = "";
-    long best_t = -1;
-    while ((e = readdir(d))) {
-        if (strncmp(e->d_name, "tape-", 5)) continue;
-        char p[300];
-        struct stat st;
-        snprintf(p, sizeof(p), "erased/%.250s", e->d_name);
-        if (stat(p, &st) == 0 && (long)st.st_ctime >= best_t) { best_t = (long)st.st_ctime; snprintf(best, sizeof(best), "%s", p); }
-    }
-    closedir(d);
-    if (!best[0]) return 0;
-    int id = 0;
-    sscanf(best, "erased/tape-%d", &id);
-    char to[64];
+    char from[64];
+    folder(id, from, sizeof(from));
     struct stat st;
-    folder(id, to, sizeof(to));
-    if (id <= 0 || stat(to, &st) == 0) { id = next_id(); folder(id, to, sizeof(to)); }
-    if (rename(best, to) != 0) return 0;
-    TapeInfo t;
-    if (read_info(id, &t)) write_info(&t);
-    return id;
+    if (stat(from, &st) != 0) return 0;
+    rm_tape(from);
+    DIR *d = opendir("erased");
+    if (d) {
+        struct dirent *e;
+        while ((e = readdir(d))) {
+            if (strncmp(e->d_name, "tape-", 5)) continue;
+            char p[300]; snprintf(p, sizeof(p), "erased/%.250s", e->d_name);
+            rm_tape(p);
+        }
+        closedir(d);
+        rmdir("erased");
+    }
+    return stat(from, &st) != 0;
 }
 
 long store_preview(const TapeInfo *t, float *lr, long max)

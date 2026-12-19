@@ -44,14 +44,11 @@ void store_export(const TapeInfo *t);           /* a stereo mix into mixdowns/, 
 int  store_busy(void);
 void store_wait(void);
 const char *store_last_result(void);            /* what the last background job did, for the screen */
-int  store_erase(int id);
+int  store_erase(int id);                       /* delete a tape for good: 1 if it's gone */
 void store_name(unsigned seed, char *out, int n);
 
 /* the shelf */
 int  store_copy(const TapeInfo *src, TapeInfo *made);   /* a new tape with the same sound (copies in the background) */
-int  store_erased_count(void);                 /* tapes waiting in erased/ */
-int  store_purge(void);                         /* delete everything in erased/ for good: how many tapes went */
-int  store_unerase(void);                    /* the last tape taken off the shelf, back on it: its id, 0 if none */
 long store_preview(const TapeInfo *t, float *lr, long max);   /* a stereo mix from its loop (or start), for a quick listen */
 
 /* bringing a sound in: a WAV or AIFF (8 to 32-bit or float, any rate, mono or stereo), onto a track from 'at'.

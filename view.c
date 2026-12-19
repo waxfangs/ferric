@@ -601,7 +601,6 @@ static void deck(const UiState *u)
     }
 
     if (e->full) txt(rx, 171, "THE TAPE IS FULL", SCR_W - 12 - rx, RED, 1.f);
-    else if (u->latency_guessed) txt(rx, 171, "TIP: SETUP > MEASURE LATENCY", SCR_W - 12 - rx, DIM, 1.f);
 
     /* the four tracks along the tape */
     int ly = 198, lh = 39, lx = 92, lw = SCR_W - lx - 10;
@@ -973,8 +972,8 @@ static const GLine G_BENCH[] = {
 static const GLine G_SHELF[] = {
     { "A", "PUT THE TAPE IN THE DECK.  HOLD: LISTEN" },
     { "Y", "A NEW TAPE" }, { "X", "A NEW NAME (KEEP PRESSING)" },
-    { "SELECT", "COPY, MIX DOWN TO A WAV, UNERASE" },
-    { "START", "TAKE IT OFF THE SHELF (TO THE ERASED FOLDER)" },
+    { "SELECT", "COPY, MIX DOWN TO A WAV" },
+    { "START", "DELETE IT FOR GOOD (PRESS TWICE)" },
     { "L1/R1", "A PAGE AT A TIME" }, { NULL, NULL } };
 
 static void guide(const UiState *u)
@@ -1016,7 +1015,7 @@ static void guide(const UiState *u)
         for (int i = 0; G[i].k; i++) { dr_text_r(132, y, G[i].k, TXT_M, INK, 1.f); dr_text(146, y, G[i].v, TXT_M, DIM, 1.f); y += 20; }
         dr_text_c(SCR_W / 2, y + 14, "EVERY SCREEN ALSO HAS:  B PLAY/STOP   L2/R2 SCREENS   MENU HELP", TXT_M, DIM, 1.f);
     }
-    dr_text_c(SCR_W / 2, SCR_H - 42, "TAPES SAVE THEMSELVES. ERASED TAPES GO TO THE ERASED FOLDER.", TXT_M, DIM, .8f);
+    dr_text_c(SCR_W / 2, SCR_H - 42, "TAPES SAVE THEMSELVES. DELETED TAPES ARE GONE FOR GOOD.", TXT_M, DIM, .8f);
     dr_text_c(SCR_W / 2, SCR_H - 26, "LEFT/RIGHT: THE OTHER SCREENS    ANY OTHER BUTTON: CLOSE", TXT_M, ACC, 0.6f + 0.4f * sinf((float)u->t * 3.f));
 }
 

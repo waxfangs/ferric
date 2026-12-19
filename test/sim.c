@@ -403,17 +403,11 @@ static void delete_tests(void)
     store_new(&keep); store_save(&keep, 0); store_wait();
     store_new(&gone); store_save(&gone, 0); store_wait();
     store_new(&gone2); store_save(&gone2, 0); store_wait();
-    check(store_erase(gone.id) && store_erase(gone2.id), "two tapes taken off the shelf");
-    check(store_erased_count() >= 2, "they wait in the erased folder");
-    int back = store_unerase();
-    check(back > 0, "the last one can be brought back");
-    store_erase(back);
-    int n = store_purge();
-    check(n >= 2 && store_erased_count() == 0, "deleting for good empties the erased folder");
-    check(store_unerase() == 0, "and there's nothing left to bring back");
+    check(store_erase(gone.id) && store_erase(gone2.id), "two tapes deleted");
     TapeInfo t;
+    check(!store_load(gone.id, &t) && !store_load(gone2.id, &t), "they're gone for good");
     check(store_load(keep.id, &t), "a tape still on the shelf is untouched");
-    store_erase(keep.id); store_purge();
+    store_erase(keep.id);
 }
 
 int main(int argc, char **argv)
