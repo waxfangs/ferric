@@ -101,6 +101,7 @@ long engine_copy(int trk, long a, long b);
 long engine_cut(int trk, long a, long b);
 long engine_paste(int trk, long at);      /* stop recording; a take started by a sound also stops the tape and goes back to its start */
 void engine_shuttle(int dir);       /* hold to wind: -1 back, 1 forward, 0 let go */
+void engine_scrub(float v);         /* the stick: wind at v times speed (minus: back), 0 let go */
 void engine_locate(double pos);
 void engine_loop_mark(void);        /* IN here, then OUT here (loops), then off */
 void engine_loop_set(int on, long in, long out);

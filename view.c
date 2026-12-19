@@ -675,7 +675,8 @@ static void bench(const UiState *u)
     double L = (double)(b->out - b->in) / rate;
     snprintf(s, sizeof(s), "SPEED X%.2f", ratio); dr_text(14, iy, s, 2, u->bench_handle == 2 ? ACC : INK, b->on ? 1.f : .4f);
     if (u->bench_handle == 2) dr_text(14, iy - 12, G_LEFT G_RIGHT " CHANGES THE SPEED", TXT_M, ACC, 1.f);
-    snprintf(s, sizeof(s), "%+.2f SEMITONES", b->semi); dr_text(14, iy + 20, s, TXT_M, DIM, 1.f);
+    if (fabsf(e->wx_semi[t]) > .02f) { snprintf(s, sizeof(s), "%+.2f  BENT %+.1f", b->semi, e->wx_semi[t]); dr_text(14, iy + 20, s, TXT_M, ACC, 1.f); }
+    else { snprintf(s, sizeof(s), "%+.2f SEMITONES", b->semi); dr_text(14, iy + 20, s, TXT_M, DIM, 1.f); }
     dr_text(190, iy, b->rev ? "BACKWARDS" : "FORWARDS", 2, b->rev ? ACC : INK, b->on ? 1.f : .4f);
     snprintf(s, sizeof(s), "LOOP %.2f S, PLAYS IN %.2f S", L, L / ratio); dr_text(190, iy + 20, s, TXT_M, DIM, 1.f);
 
@@ -923,7 +924,8 @@ static const GLine G_BENCH[] = {
     { "Y", "HALF SPEED, DOUBLE SPEED, NORMAL" },
     { "X", "FORWARDS / BACKWARDS" },
     { "START", "PRINT IT BACK ONTO THE TAPE (X UNDOES)" },
-    { "SELECT", "CLEAR THE BENCH" }, { NULL, NULL } };
+    { "SELECT", "CLEAR THE BENCH" },
+    { "LEFT STICK", "UP/DOWN BENDS THE SPEED, LET GO: BACK" }, { NULL, NULL } };
 static const GLine G_SHELF[] = {
     { "A", "PUT THE TAPE IN THE DECK.  HOLD: LISTEN" },
     { "Y", "A NEW TAPE" }, { "X", "A NEW NAME (KEEP PRESSING)" },
@@ -953,6 +955,7 @@ static void guide(const UiState *u)
             { "START", "AT THE START, THEN AT THE END: IT LOOPS" },
             { "Y", "TAKES REPLACE, OR ADD ON TOP (FOR LAYERING)" },
             { "L1/R1", "TAP TO JUMP (START, ZERO, LOOP, END), HOLD TO WIND" },
+            { "RIGHT STICK", "SCRUB THE TAPE: A NUDGE CREEPS, ALL THE WAY WINDS" },
             { "SELECT", "TAPE TOOLS: MUTE, PAN, ZERO, COPY, PASTE, BOUNCE, CLEAR" },
             { "L2/R2", "BENCH, SHELF, SETUP" },
             { "MENU", "THIS GUIDE, ON ANY SCREEN.  HOLD: QUIT" },

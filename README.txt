@@ -52,6 +52,8 @@ SELECT        TAPE TOOLS:
                 CLEAR TRACK n (asks first: A again; X undoes)
 L1 / R1       tap: jump back / forward (start, zero, loop points, end of tape)
               hold: rewind / wind forward
+Right stick   scrub the tape on any screen: a nudge creeps along, all the way
+              winds. Let go and it carries on as it was (playing or stopped).
 Under the meters, the click's tempo shows while the click is on.
 
 BENCH  (tape-loop edits)
@@ -67,6 +69,8 @@ X             forwards / backwards
 START         print it onto the track (press twice): along the whole tape, or
               into the deck loop if one is on. X on the DECK undoes it.
 SELECT        clear the bench for this track
+Left stick    up / down bends the loop's speed and pitch, up to 3 semitones,
+              like pressing on the reel. Let go and it springs back.
 Benched tracks loop at their own lengths and speeds while the tape rolls, so
 they drift against each other. L1 on the DECK (back to the start) lines them
 all up again. A track on the bench can't be recorded on: print it or take it off.

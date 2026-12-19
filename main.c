@@ -61,6 +61,7 @@ static int cal_guard;          /* after measuring: the input stays silent until 
 static int dirty;
 static double dirty_t;
 static int pocket;             /* the screen dark, the buttons locked (L1 + R1 wakes it) */
+static float stick[4];         /* left x, left y, right x, right y: -1..1 */
 static int look;               /* SETUP > LOOK: which of the four looks (see view.c) */
 
 static void trim_ws(char *s)
@@ -1110,6 +1111,39 @@ static void held_buttons(double now)
     if (menu_t > 0 && !swallow[B_MENU] && now - menu_t > 1.2) running = 0;   /* hold MENU to leave */
 }
 
+/* the thumb sticks. Right: scrub the tape, a nudge creeps, all the way winds.
+ * Left, up/down on the BENCH: bend the chosen loop's speed, back to where it was when let go. */
+static void sticks(double dt)
+{
+    static int scrubbing;
+    static float bend;
+    int quiet = pocket || send_open || guide_open || menu_open || dmenu_open || cal_guard;
+    float rx = stick[2];
+    if (fabsf(rx) < 0.2f || quiet) rx = 0.f;
+    else rx = (rx > 0.f ? 1.f : -1.f) * (fabsf(rx) - 0.2f) / 0.8f;
+    if (!shuttling) {
+        if (rx != 0.f) { float a = fabsf(rx); engine_scrub((rx > 0.f ? 1.f : -1.f) * (0.15f + 11.85f * a * a * a)); scrubbing = 1; }
+        else if (scrubbing) { engine_scrub(0.f); scrubbing = 0; }
+    } else scrubbing = 0;
+
+    float ly = -stick[1];   /* up is higher */
+    if (fabsf(ly) < 0.2f || quiet || tab != TAB_BENCH) ly = 0.f;
+    else ly = (ly > 0.f ? 1.f : -1.f) * (fabsf(ly) - 0.2f) / 0.8f;
+    float want = ly * 3.f;   /* up to three semitones either way */
+    float k = (float)(dt * 18.0); if (k > 1.f) k = 1.f;
+    float nb = bend + (want - bend) * k;
+    if (fabsf(nb) < 0.005f && want == 0.f) nb = 0.f;
+    static int bent_trk = -1;
+    if (nb != bend || (bent_trk != sel && nb != 0.f)) {
+        WeatherNow w; memset(&w, 0, sizeof(w));
+        for (int t = 0; t < NTRK; t++) w.vol[t] = 1.f;
+        w.semi[sel] = nb;
+        engine_weather(&w);
+        bent_trk = sel;
+    }
+    bend = nb;
+}
+
 static int swap_label(int b)
 {
     if (!nintendo_labels) return b;
@@ -1142,6 +1176,11 @@ static void trigger(int b, int value)
 }
 static void pad_raw_event(const SDL_Event *e)
 {
+    if (e->type == SDL_JOYAXISMOTION)
+        for (int k = 0; k < 4; k++) {
+            const Src *m = &pmap[P_LX + k];
+            if (m->type == SRC_AXIS && m->idx == e->jaxis.axis) stick[k] = (float)(e->jaxis.value - m->base) * (float)(m->val ? m->val : 1) / 32767.f;
+        }
     for (int p = 0; p < B_COUNT; p++) {
         const Src *m = &pmap[p];
         if (e->type == SDL_JOYBUTTONDOWN || e->type == SDL_JOYBUTTONUP) {
@@ -1213,6 +1252,7 @@ static void poll_events(void)
         case SDL_CONTROLLERAXISMOTION:
             if (e.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT) trigger(B_L2, e.caxis.value);
             else if (e.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT) trigger(B_R2, e.caxis.value);
+            else if (e.caxis.axis <= SDL_CONTROLLER_AXIS_RIGHTY) stick[e.caxis.axis] = (float)e.caxis.value / 32767.f;
             break;
         case SDL_JOYBUTTONDOWN: case SDL_JOYBUTTONUP: case SDL_JOYHATMOTION: case SDL_JOYAXISMOTION:
             if (pad) break;
@@ -1298,9 +1338,11 @@ int main(int argc, char **argv)
     while (running) {
         engine_tidy();
         double now = clock_now();
+        double dt = now - last;
         last = now;
         poll_events();
         held_buttons(now);
+        sticks(dt);
         audio_poll(now);
 
         AudioStatus as;

@@ -23,6 +23,7 @@ static void unlock(void) { if (ulk) ulk(); }
 static double pos;
 static float speed;
 static int playing, shuttle_dir, motor_real = 1;
+static float shuttle_spd;   /* the stick's scrub: how fast (0: the buttons' full wind) */
 static long stop_pending;           /* keep running this long to catch the end of a take */
 static long len;
 static int loop_on, loop_stage;
@@ -494,7 +495,7 @@ void engine_process(float *l, float *r, int n)
         }
 
         /* the motor */
-        float target = shuttle_dir ? (float)shuttle_dir * 12.f : playing ? 1.f : 0.f;
+        float target = shuttle_dir ? (float)shuttle_dir * (shuttle_spd > 0.f ? shuttle_spd : 12.f) : playing ? 1.f : 0.f;
         float step = (fabsf(target) > 1.f || fabsf(speed) > 1.f) ? wind_step : play_step;
         if (speed < target) {
             speed = fminf(target, speed + step);
@@ -695,7 +696,17 @@ void engine_shuttle(int dir)
     lock();
     if (dir && rec_trk >= 0) { end_take(); stop_pending = 0; }
     if (dir) return_to = -1;
-    shuttle_dir = dir;
+    shuttle_dir = dir; shuttle_spd = 0.f;
+    unlock();
+}
+
+void engine_scrub(float v)
+{
+    lock();
+    if (v != 0.f && rec_trk >= 0) { end_take(); stop_pending = 0; }
+    if (v != 0.f) return_to = -1;
+    shuttle_dir = v > 0.f ? 1 : v < 0.f ? -1 : 0;
+    shuttle_spd = fminf(12.f, fabsf(v));
     unlock();
 }
 

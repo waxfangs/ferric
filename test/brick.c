@@ -153,7 +153,7 @@ static long lag_between(int a, int b)
 
 /* ---------- the script ---------- */
 enum { L_UP, L_DOWN, L_LEFT, L_RIGHT, L_A, L_B, L_X, L_Y, L_L1, L_R1, L_L2, L_R2, L_START, L_SELECT, L_MENU };
-enum { K_TAP, K_HOLD, K_SHOT, K_CABLE, K_PLAYER, K_CHECK, K_QUIT, K_SAY, K_TABS, K_UNTIL };   /* K_UNTIL: wait here (frames keep coming) till ready() */   /* K_TABS: arg taps of R2 */
+enum { K_TAP, K_HOLD, K_SHOT, K_CABLE, K_PLAYER, K_CHECK, K_QUIT, K_SAY, K_TABS, K_UNTIL, K_STICK };   /* K_STICK: axis arg to secs (-1..1) */   /* K_UNTIL: wait here (frames keep coming) till ready() */   /* K_TABS: arg taps of R2 */
 typedef struct { double t; int kind; int arg; double secs; const char *name; void (*fn)(void); int (*ready)(void); } Step;
 
 static const char *saying;
@@ -364,6 +364,16 @@ static void c_refused(void)
     EngineView v; engine_view(&v);
     check(v.rec_track < 0 && v.bench_on[1], "A on the deck won't record over a track that's on the bench");
 }
+static double scrub_from;
+static void c_scrub0(void) { EngineView v; engine_view(&v); scrub_from = v.pos; }
+static void c_scrub(void)
+{
+    EngineView v; engine_view(&v);
+    check(v.shuttle == -1 && (v.pos < scrub_from - SR || v.pos == 0), "right stick left: the tape scrubs back, faster the further it goes");
+}
+static void c_scrub_off(void) { EngineView v; engine_view(&v); check(v.shuttle == 0, "let go of the stick: the scrub stops"); }
+static void c_bent(void) { EngineView v; engine_view(&v); check(v.wx_semi[1] > 2.f, "BENCH, left stick up: track 2's loop bends up"); }
+static void c_unbent(void) { EngineView v; engine_view(&v); check(fabsf(v.wx_semi[1]) < .01f, "let go: the bend springs back"); }
 static void c_imported(void) { EngineView v; engine_view(&v); check(v.used[3] && rms_track(3, 0.5, 3) > 0.01, "SETUP > BRING IN A WAV: the mixdown is on track 4"); }
 static void c_unimported(void) { EngineView v; engine_view(&v); check(!v.used[3], "X on the deck takes it off again"); }
 static void c_copied(void)
@@ -621,6 +631,17 @@ static const Step RUN1[] = {
     { 58.7, K_CHECK, 0, 0, NULL, c_unprinted },
     { 58.9, K_TAP, L_A, 0, NULL, NULL },                 /* A on a benched track: refused */
     { 59.2, K_CHECK, 0, 0, NULL, c_refused },
+    { 59.4, K_TABS, 1, 0, NULL, NULL },                  /* BENCH */
+    { 59.6, K_STICK, SDL_CONTROLLER_AXIS_LEFTY, -1.0, NULL, NULL },   /* left stick up */
+    { 60.0, K_CHECK, 0, 0, NULL, c_bent },
+    { 60.1, K_STICK, SDL_CONTROLLER_AXIS_LEFTY, 0, NULL, NULL },
+    { 60.6, K_CHECK, 0, 0, NULL, c_unbent },
+    { 60.7, K_TABS, 3, 0, NULL, NULL },                  /* back to the deck */
+    { 61.0, K_CHECK, 0, 0, NULL, c_scrub0 },
+    { 61.05, K_STICK, SDL_CONTROLLER_AXIS_RIGHTX, -1.0, NULL, NULL },
+    { 61.8, K_CHECK, 0, 0, NULL, c_scrub },
+    { 61.85, K_STICK, SDL_CONTROLLER_AXIS_RIGHTX, 0, NULL, NULL },
+    { 62.0, K_CHECK, 0, 0, NULL, c_scrub_off },
     { 76.6, K_TAP, L_DOWN, 0, NULL, NULL }, { 76.8, K_TAP, L_DOWN, 0, NULL, NULL },   /* track 4 */
     { 76.95, K_TAP, L_L1, 0, NULL, NULL }, { 77.1, K_TAP, L_L1, 0, NULL, NULL },   /* back to the start */
     { 77.2, K_TABS, 3, 0, NULL, NULL },                  /* SETUP */
@@ -899,6 +920,7 @@ static void run_script(void)
         case K_CHECK: s->fn(); break;
         case K_QUIT: { SDL_Event e; memset(&e, 0, sizeof(e)); e.type = SDL_QUIT; push((s->t + SPLASH_SHIFT), e); } break;
         case K_SAY: say_(s->name); break;
+        case K_STICK: { SDL_Event e; memset(&e, 0, sizeof(e)); e.type = SDL_CONTROLLERAXISMOTION; e.caxis.axis = (Uint8)s->arg; e.caxis.value = (Sint16)(s->secs * 32767.0); push(s->t + SPLASH_SHIFT, e); } break;
         }
     }
 }
