@@ -696,7 +696,6 @@ int main(int argc, char **argv)
         engine_arm(-1); engine_set_pair(0); u.pair_in = 0; engine_set_click(0, 96.f); u.zero_pos = -1;
         engine_locate(3.1 * SR); engine_play(); run(0.3);
     }
-    u.tab = TAB_MIXER; shot(shots, "2-mixer", &u, fb);
     {
         BenchSet b1 = { 1, 0, (long)(2.4 * SR), (long)(3.9 * SR), SR / 4, -12.f }, b2 = { 1, 1, 1L * SR, 3L * SR, 0, 3.f };
         engine_bench_set(2, &b1); engine_bench_set(0, &b2);

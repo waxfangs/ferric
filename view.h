@@ -5,11 +5,11 @@
 #include "engine.h"
 #include "store.h"
 
-enum { TAB_DECK, TAB_BENCH, TAB_MIXER, TAB_SHELF, TAB_SETUP, TAB_COUNT };
+enum { TAB_DECK, TAB_BENCH, TAB_SHELF, TAB_SETUP, TAB_COUNT };
 extern const char *TAB_NAMES[TAB_COUNT];
 
 #define SETUP_MAX 24
-#define GUIDE_PAGES 4
+#define GUIDE_PAGES 3
 
 typedef struct {
     double t;
@@ -21,7 +21,6 @@ typedef struct {
     const TapeInfo *shelf;
     int shelf_n, shelf_sel;
     /* the mixer */
-    int pan_mode;               /* Y held: left/right pans */
     /* setup */
     int setup_n, setup_row;
     const char *setup_name[SETUP_MAX];
@@ -51,7 +50,6 @@ typedef struct {
     int guide_page;                     /* 0 DECK, 1 BENCH, 2 MIXER, 3 SHELF */
     int pair_in;                        /* INPUTS: TWO */
     float bpm;
-    int mix_knob;                       /* the MIXER knob Y turns: 0 PAN, 1 HIGH, 2 LOW */
     double zero_pos;                    /* the counter's zero, -1: none */
     int dmenu_open, dmenu_row, dmenu_n; /* the deck's TAPE TOOLS */
     const char *dmenu_items[8];

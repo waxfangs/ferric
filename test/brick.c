@@ -257,12 +257,12 @@ static void c_t1(void)
     check(!v.playing && (long)v.pos == v.take_from && v.take_from >= 0, "A ends the take: stopped and back at its start, so B plays it back");
 }
 static void c_guide_closed(void) { EngineView v; engine_view(&v); check(!v.playing, "MENU on the deck: the guide, LEFT/RIGHT for each screen; B just closes it"); }
-static void c_eq(void)
+static void c_pan(void)
 {
     EngineView v; engine_view(&v);
     int ok = 0;
-    for (int t = 0; t < NTRK; t++) if (fabsf(v.eq_hi[t] - 3.f) < .01f && v.eq_lo[t] == 0.f) ok = 1;
-    check(ok, "MIXER: a tap of Y chooses HIGH, Y + RIGHT three times: +3 DB");
+    for (int t = 0; t < NTRK; t++) if (fabsf(v.pan[t] - 1.f) < .01f) ok = 1;
+    check(ok, "TAPE TOOLS remembers its row; PAN, RIGHT twice: hard right");
 }
 static void c_armed(void)
 {
@@ -344,7 +344,7 @@ static void c_drift(void)
 {
     EngineView v; engine_view(&v);
     BenchSet b; engine_bench_get(1, &b);
-    check(v.bench_on[1] && b.rev, "X: track 2 loops backwards");
+    check(v.bench_on[1] && b.rev, "DOWN on the bench picks track 2; X alone benches it, backwards");
     check(v.playing && rms_track(0, 0, 1) >= 0 && v.out_peak > 0.01f, "both loops play while the tape rolls");
     ph_seen[0][0] = v.bench_phase[0]; ph_seen[0][1] = v.bench_phase[1];
 }
@@ -572,28 +572,28 @@ static const Step RUN1[] = {
     { 37.4, K_TAP, L_L1, 0, NULL, NULL },
     { 37.6, K_HOLD, L_R1, 1.2, NULL, NULL },             /* wind */
     { 39.0, K_CHECK, 0, 0, NULL, c_wind },
-    { 39.2, K_TABS, 2, 0, NULL, NULL },                  /* MIXER */
-    { 39.6, K_TAP, L_START, 0, NULL, NULL },             /* bounce onto 3... */
+    { 39.2, K_TAP, L_SELECT, 0, NULL, NULL },            /* TAPE TOOLS... */
+    { 39.35, K_TAP, L_UP, 0, NULL, NULL }, { 39.45, K_TAP, L_UP, 0, NULL, NULL },   /* ...BOUNCE, just above CLEAR */
+    { 39.6, K_TAP, L_A, 0, NULL, NULL },                 /* bounce onto 3... */
     { 39.8, K_SHOT, 0, 0, "07-asking-before-bounce", NULL },
-    { 40.0, K_TAP, L_START, 0, NULL, NULL },             /* ...yes */
+    { 40.0, K_TAP, L_A, 0, NULL, NULL },                 /* ...yes */
     { 40.4, K_CHECK, 0, 0, NULL, c_bounce },
-    { 40.5, K_SHOT, 0, 0, "08-mixer-after-bounce", NULL },
-    { 40.7, K_TAP, L_MENU, 0, NULL, NULL },
+    { 40.5, K_SHOT, 0, 0, "08-deck-after-bounce", NULL },
     { 40.9, K_TAP, L_X, 0, NULL, NULL },
     { 41.2, K_CHECK, 0, 0, NULL, c_unbounce },
-    { 41.4, K_TABS, 3, 0, NULL, NULL },                  /* SHELF */
+    { 41.4, K_TABS, 2, 0, NULL, NULL },                  /* SHELF */
     { 42.0, K_SHOT, 0, 0, "09-shelf", NULL },
     { 42.2, K_TAP, L_Y, 0, NULL, NULL },                 /* new tape */
     { 43.0, K_CHECK, 0, 0, NULL, c_newtape },
     { 43.2, K_SHOT, 0, 0, "10-new-blank-tape", NULL },
-    { 43.3, K_TABS, 3, 0, NULL, NULL },
+    { 43.3, K_TABS, 2, 0, NULL, NULL },
     { 43.8, K_TAP, L_Y, 0, NULL, NULL },
     { 44.2, K_CHECK, 0, 0, NULL, c_no_blank_pile },
-    { 44.3, K_TABS, 3, 0, NULL, NULL },
+    { 44.3, K_TABS, 2, 0, NULL, NULL },
     { 44.8, K_TAP, L_RIGHT, 0, NULL, NULL },
     { 45.0, K_TAP, L_A, 0, NULL, NULL },                 /* load the first tape again */
     { 46.0, K_CHECK, 0, 0, NULL, c_blank_dropped },
-    { 46.1, K_TABS, 3, 0, NULL, NULL },
+    { 46.1, K_TABS, 2, 0, NULL, NULL },
     { 46.6, K_TAP, L_SELECT, 0, NULL, NULL },            /* the tape's menu... */
     { 46.75, K_TAP, L_DOWN, 0, NULL, NULL },
     { 46.9, K_TAP, L_A, 0, NULL, NULL },                 /* ...mix it down */
@@ -609,11 +609,8 @@ static const Step RUN1[] = {
     { 51.0, K_TAP, L_R1, 0, NULL, NULL },                /* the END edge */
     { 51.2, K_HOLD, L_RIGHT, 1.2, NULL, NULL },          /* longer */
     { 52.6, K_CHECK, 0, 0, NULL, c_bench1 },
-    { 52.8, K_TAP, L_MENU, 0, NULL, NULL },
-    { 53.0, K_TAP, L_DOWN, 0, NULL, NULL },             /* track 2 */
-    { 53.2, K_TABS, 1, 0, NULL, NULL },
-    { 53.5, K_TAP, L_A, 0, NULL, NULL },
-    { 53.7, K_TAP, L_X, 0, NULL, NULL },                 /* backwards */
+    { 53.0, K_TAP, L_DOWN, 0, NULL, NULL },             /* track 2, still on the bench screen */
+    { 53.7, K_TAP, L_X, 0, NULL, NULL },                 /* backwards: X alone puts it on the bench */
     { 53.9, K_TAP, L_B, 0, NULL, NULL },                 /* play */
     { 57.0, K_SHOT, 0, 0, "16-bench-drifting", NULL },
     { 57.1, K_CHECK, 0, 0, NULL, c_drift },
@@ -627,7 +624,7 @@ static const Step RUN1[] = {
     { 59.2, K_CHECK, 0, 0, NULL, c_refused },
     { 76.6, K_TAP, L_DOWN, 0, NULL, NULL }, { 76.8, K_TAP, L_DOWN, 0, NULL, NULL },   /* track 4 */
     { 76.95, K_TAP, L_L1, 0, NULL, NULL }, { 77.1, K_TAP, L_L1, 0, NULL, NULL },   /* back to the start */
-    { 77.2, K_TABS, 4, 0, NULL, NULL },                  /* SETUP */
+    { 77.2, K_TABS, 3, 0, NULL, NULL },                  /* SETUP */
     { 77.8, K_TAP, L_DOWN, 0, NULL, NULL },             /* BRING IN A WAV */
     { 78.8, K_SHOT, 0, 0, "21-setup-bring-in", NULL },
     { 79.0, K_TAP, L_A, 0, NULL, NULL },                 /* bring it in */
@@ -635,7 +632,7 @@ static const Step RUN1[] = {
     { 79.7, K_TAP, L_MENU, 0, NULL, NULL },
     { 79.9, K_TAP, L_X, 0, NULL, NULL },
     { 80.2, K_CHECK, 0, 0, NULL, c_unimported },
-    { 80.4, K_TABS, 3, 0, NULL, NULL },                  /* SHELF */
+    { 80.4, K_TABS, 2, 0, NULL, NULL },                  /* SHELF */
     { 80.8, K_TAP, L_SELECT, 0, NULL, NULL },
     { 81.0, K_TAP, L_A, 0, NULL, NULL },                 /* copy */
     { 83.0, K_CHECK, 0, 0, NULL, c_copied },
@@ -675,19 +672,16 @@ static const Step RUN1[] = {
     { 90.9, K_CHECK, 0, 0, NULL, c_guide_closed },
     { 91.1, K_TAP, L_SELECT, 0, NULL, NULL },            /* TAPE TOOLS */
     { 91.3, K_SHOT, 0, 0, "29-tape-tools", NULL },
-    { 91.5, K_TAP, L_DOWN, 0, NULL, NULL },
+    { 91.4, K_TAP, L_UP, 0, NULL, NULL }, { 91.47, K_TAP, L_UP, 0, NULL, NULL },   /* it opens on BOUNCE, used last: */
+    { 91.54, K_TAP, L_UP, 0, NULL, NULL }, { 91.61, K_TAP, L_UP, 0, NULL, NULL },  /* up to SET THE ZERO */
     { 91.7, K_TAP, L_A, 0, NULL, NULL },                 /* set the zero */
-    { 92.0, K_TABS, 2, 0, NULL, NULL },                  /* MIXER */
-    { 92.5, K_TAP, L_Y, 0, NULL, NULL },                 /* a tap of Y: the HIGH knob */
-    { 92.8, K_HOLD, L_Y, 1.0, NULL, NULL },
-    { 92.9, K_TAP, L_RIGHT, 0, NULL, NULL }, { 93.05, K_TAP, L_RIGHT, 0, NULL, NULL }, { 93.2, K_TAP, L_RIGHT, 0, NULL, NULL },
-    { 93.5, K_SHOT, 0, 0, "30-mixer-eq", NULL },
-    { 94.0, K_CHECK, 0, 0, NULL, c_eq },
-    { 94.03, K_TAP, L_SELECT, 0, NULL, NULL },           /* SELECT on the mixer: the same tape tools */
-    { 94.12, K_SHOT, 0, 0, "31-mixer-tools", NULL },
+    { 92.0, K_TAP, L_SELECT, 0, NULL, NULL },            /* TAPE TOOLS again: it opens where it was (the zero)... */
+    { 92.2, K_TAP, L_UP, 0, NULL, NULL },                /* ...PAN */
+    { 92.4, K_TAP, L_RIGHT, 0, NULL, NULL }, { 92.6, K_TAP, L_RIGHT, 0, NULL, NULL },   /* all the way right */
+    { 93.5, K_SHOT, 0, 0, "30-tools-pan", NULL },
+    { 94.0, K_CHECK, 0, 0, NULL, c_pan },
     { 94.14, K_TAP, L_SELECT, 0, NULL, NULL },
-    { 94.2, K_TAP, L_MENU, 0, NULL, NULL },
-    { 94.6, K_TABS, 4, 0, NULL, NULL },                  /* SETUP: LOOK is one row down from POCKET MODE */
+    { 94.6, K_TABS, 3, 0, NULL, NULL },                  /* SETUP: LOOK is one row down from POCKET MODE */
     { 95.0, K_TAP, L_DOWN, 0, NULL, NULL },
     { 95.1, K_TAP, L_RIGHT, 0, NULL, NULL }, { 95.2, K_SHOT, 0, 0, "32a-look-next", NULL },
     { 95.3, K_TAP, L_RIGHT, 0, NULL, NULL }, { 95.4, K_SHOT, 0, 0, "32b-look-next", NULL },

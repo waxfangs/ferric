@@ -8,7 +8,7 @@
 
 #define TAU_F 6.2831853f
 
-const char *TAB_NAMES[TAB_COUNT] = { "DECK", "BENCH", "MIXER", "SHELF", "SETUP" };
+const char *TAB_NAMES[TAB_COUNT] = { "DECK", "BENCH", "SHELF", "SETUP" };
 
 static inline Col cc(float r, float g, float b) { return col(r * 255.f, g * 255.f, b * 255.f); }
 static Col BG, PANEL, DEEP, INK, DIM, FAINT, ACC, RED, TRK[NTRK], WOOD, WOOD2, GLOWC;
@@ -375,25 +375,6 @@ static void vu(int x, int y, int w, int h, float v, const char *label)
 }
 
 /* a rubber knob with a bright marker, its scale printed round it */
-static void knob_r(float cx, float cy, float r, float ang, int on, int hot)
-{
-    for (int k = 0; k <= 10; k++) {
-        float a = TAU_F * (0.375f + 0.075f * k);
-        dr_disc(cx + cosf(a) * (r + 4.f), cy + sinf(a) * (r + 4.f), k % 5 == 0 ? 1.1f : .7f, col_mix(BG, INK, .6f), 1.f);
-    }
-    if (hot) dr_ring(cx, cy, r + 2.f, ACC, 1.f);
-    dr_disc(cx + 1.f, cy + 2.f, r, cc(0, 0, 0), .45f);
-    dr_disc(cx, cy, r, KNB, 1.f);
-    for (int k = 0; k < 18; k++) {   /* the knurling round its side */
-        float a = k * TAU_F / 18.f;
-        dr_line(cx + cosf(a) * (r - 2.f), cy + sinf(a) * (r - 2.f), cx + cosf(a) * (r - .5f), cy + sinf(a) * (r - .5f), KNT, .8f, 1.f);
-    }
-    dr_disc(cx, cy, r - 3.f, KNT, 1.f);
-    Col m = on ? MARK : col_mix(MARK, KNT, .55f);
-    dr_line(cx + cosf(ang) * 2.f, cy + sinf(ang) * 2.f, cx + cosf(ang) * (r - 1.f), cy + sinf(ang) * (r - 1.f), m, 1.f, 2.f);
-}
-
-/* a dipped fader cap */
 static void fader_cap(int cx, int cy, int w, int h, int hot)
 {
     dr_round(cx - w / 2 + 1, cy - h / 2 + 2, w, h, 2, cc(0, 0, 0), .5f);
@@ -659,7 +640,7 @@ static void bench(const UiState *u)
     snprintf(s, sizeof(s), "TRACK %d", t + 1);
     dr_text(12, 28, s, 2, TRK[t], 1.f);
     int set = b->out - b->in > e->rate / 20;
-    dr_text(110, 33, b->on ? "LOOPING ON THE BENCH" : set ? "OFF THE BENCH: A PUTS IT BACK" : "PLAIN TAPE: A PUTS IT ON THE BENCH", TXT_M, b->on ? INK : DIM, 1.f);
+    dr_text(110, 33, b->on ? "LOOPING ON THE BENCH" : !e->used[t] ? "EMPTY: RECORD SOMETHING FIRST" : set ? "OFF THE BENCH: A PUTS IT BACK" : "PLAIN TAPE: A, OR JUST START EDITING", TXT_M, b->on ? INK : DIM, 1.f);
 
     /* the waveform, zoomed round its loop */
     int wx = 12, wy = 52, ww = SCR_W - 24, wh = 150;
@@ -675,14 +656,12 @@ static void bench(const UiState *u)
     if (set) dr_blend(BX(b->in), wy, BX(b->out) - BX(b->in), wh, TRK[t], b->on ? 0.10f : 0.05f);
     lane_wave_at(t, wx, wy, ww, wh, v0, vl, b->on ? TRK[t] : DIM, 0.85f);
     if (set) {
-        long sp = b->in + b->shift;
-        int hx[3] = { BX(b->in), BX(b->out), BX(sp) };
-        const char *hn[3] = { "START", "END", "SPLICE" };
-        for (int k = 0; k < 3; k++) {
+        int hx[2] = { BX(b->in), BX(b->out) };
+        const char *hn[2] = { "START", "END" };
+        for (int k = 0; k < 2; k++) {
             int on = k == u->bench_handle;
             Col c = on ? ACC : DIM;
-            if (k < 2) dr_vline(hx[k], wy - 2, wy + wh + 1, c, 1.f);
-            else for (int y = wy; y < wy + wh; y += 6) dr_vline(hx[k], y, y + 3, c, 1.f);
+            dr_vline(hx[k], wy - 2, wy + wh + 1, c, 1.f);
             dr_tri((float)hx[k] - 4, (float)(wy + wh + 9), (float)hx[k] + 4, (float)(wy + wh + 9), (float)hx[k], (float)(wy + wh + 3), c, 1.f);
             if (on) dr_text_c(hx[k], wy + wh + 12, hn[k], TXT_M, ACC, 1.f);
         }
@@ -694,7 +673,8 @@ static void bench(const UiState *u)
     int iy = 238;
     float ratio = powf(2.f, b->semi / 12.f);
     double L = (double)(b->out - b->in) / rate;
-    snprintf(s, sizeof(s), "SPEED X%.2f", ratio); dr_text(14, iy, s, 2, INK, b->on ? 1.f : .4f);
+    snprintf(s, sizeof(s), "SPEED X%.2f", ratio); dr_text(14, iy, s, 2, u->bench_handle == 2 ? ACC : INK, b->on ? 1.f : .4f);
+    if (u->bench_handle == 2) dr_text(14, iy - 12, G_LEFT G_RIGHT " CHANGES THE SPEED", TXT_M, ACC, 1.f);
     snprintf(s, sizeof(s), "%+.2f SEMITONES", b->semi); dr_text(14, iy + 20, s, TXT_M, DIM, 1.f);
     dr_text(190, iy, b->rev ? "BACKWARDS" : "FORWARDS", 2, b->rev ? ACC : INK, b->on ? 1.f : .4f);
     snprintf(s, sizeof(s), "LOOP %.2f S, PLAYS IN %.2f S", L, L / ratio); dr_text(190, iy + 20, s, TXT_M, DIM, 1.f);
@@ -705,6 +685,7 @@ static void bench(const UiState *u)
     for (int k = 0; k < NTRK; k++) {
         float cx = 40.f + k * 70.f, cy = (float)ry + 22.f;
         int on = e->bench_on[k];
+        if (k == u->sel) dr_ring(cx, cy, 21, ACC, 1.f);   /* the track you're working on */
         dr_ring(cx, cy, 18, on ? TRK[k] : FAINT, 1.f);
         if (on) {
             float a = -TAU_F / 4.f + e->bench_phase[k] * TAU_F;
@@ -717,86 +698,14 @@ static void bench(const UiState *u)
     dr_text(300, ry + 4, "B PLAY/STOP", TXT_M, DIM, 1.f);
     dr_text(300, ry + 18, "L1 ON THE DECK: ALL LOOPS", TXT_M, DIM, 1.f);
     dr_text(300, ry + 30, "LINE UP AGAIN AT THE START", TXT_M, DIM, 1.f);
-    hints("A BENCH   L1/R1 EDGE   " G_LEFT G_RIGHT " MOVE   " G_UP G_DOWN " SPEED   START PRINT");
-}
-
-
-/* ---------- MIXER ---------- */
-
-static void mixer(const UiState *u)
-{
-    const EngineView *e = &u->ev;
-    int sw = 118, x0 = (SCR_W - 4 * sw - 3 * 6) / 2;
-    int anysolo = 0;
-    for (int k = 0; k < NTRK; k++) anysolo |= e->solo[k];
-    for (int t = 0; t < NTRK; t++) {
-        int x = x0 + t * (sw + 6), y = 28;
-        int sel = t == u->sel;
-        int audible = !e->mute[t] && (!anysolo || e->solo[t]);
-        if (sel) { dr_round(x, y, sw, 320, 6, PANEL, 1.f); dr_round_line(x, y, sw, 320, 6, TRK[t], 1.f); }
-        else dr_round_line(x, y, sw, 320, 6, col_mix(BG, INK, .25f), 1.f);
-        /* its VU meter along the top, like the four on the machine */
-        char n[16];
-        snprintf(n, sizeof(n), "%d", t + 1);
-        vu(x + 9, y + 9, sw - 18, 34, e->peak[t], n);
-        dr_text(x + 10, y + 54, n, 2, audible ? TRK[t] : FAINT, 1.f);
-        dr_text(x + 26, y + 58, e->used[t] ? "RECORDED" : "EMPTY", 1, e->used[t] ? DIM : FAINT, 1.f);
-        /* fader: a slot, a printed scale, a dipped cap */
-        int fy = y + 80, fh = 112, fx = x + sw / 2;
-        dr_round(fx - 2, fy - 2, 5, fh + 4, 2, DEEP, 1.f);
-        for (int k = 0; k <= 10; k++) {
-            int ty = fy + k * fh / 10;
-            dr_hline(fx - 16, fx - 9, ty, col_mix(BG, INK, .45f), 1.f);
-            if (k % 2 == 0) { char nb[4]; snprintf(nb, sizeof(nb), "%d", 10 - k); dr_text(fx + 12, ty - 3, nb, TXT_M, DIM, .8f); }
-        }
-        int unity = fy + fh - (int)(1.f / 1.25f * fh);
-        dr_hline(fx - 18, fx - 7, unity, INK, 1.f);
-        int cy = fy + fh - (int)(clampf(e->vol[t] / 1.25f, 0, 1) * fh);
-        fader_cap(fx, cy, 22, 13, sel);
-        char db[16];
-        float d = e->vol[t] > 0.001f ? 20.f * log10f(e->vol[t]) : -99.f;
-        if (d <= -60.f) snprintf(db, sizeof(db), "OFF"); else snprintf(db, sizeof(db), "%+.1f DB", d);
-        dr_text_c(x + sw / 2, fy + fh + 8, db, TXT_M, DIM, 1.f);
-        /* EQ: HIGH and LOW, like the Porta One's, then pan; Y + LEFT/RIGHT turns the one lit */
-        for (int k = 0; k < 2; k++) {
-            float ex = x + sw * (k == 0 ? .3f : .7f), ey = y + 226.f, db = k == 0 ? e->eq_hi[t] : e->eq_lo[t];
-            int focus = sel && u->mix_knob == k + 1;
-            dr_disc(ex, ey, 11, DEEP, 1.f);
-            knob_r(ex, ey, 8.f, -TAU_F / 4.f + db / 12.f * TAU_F * 0.375f, 1, focus && u->pan_mode);
-            char eb[16];
-            if (fabsf(db) < 0.5f) snprintf(eb, sizeof(eb), "%s", k == 0 ? "HIGH" : "LOW");
-            else snprintf(eb, sizeof(eb), "%+.0f", db);
-            dr_text_c((int)ex, (int)ey + 14, eb, TXT_M, focus ? ACC : fabsf(db) >= .5f ? INK : DIM, 1.f);
-        }
-        float pcx = x + sw / 2.f, pcy = y + 268.f;
-        dr_disc(pcx, pcy, 14, DEEP, 1.f);
-        knob_r(pcx, pcy, 11.f, -TAU_F / 4.f + e->pan[t] * TAU_F * 0.375f, 1, sel && u->pan_mode && u->mix_knob == 0);
-        char pn[16];
-        if (fabsf(e->pan[t]) < 0.02f) snprintf(pn, sizeof(pn), "CENTRE");
-        else snprintf(pn, sizeof(pn), "%s %d", e->pan[t] < 0 ? "L" : "R", (int)(fabsf(e->pan[t]) * 100.f + .5f));
-        dr_text_c((int)pcx, (int)pcy + 18, pn, TXT_M, sel && u->mix_knob == 0 ? ACC : DIM, 1.f);
-        /* mute and solo */
-        dr_round(x + 14, y + 299, 40, 14, 3, cc(0, 0, 0), .5f);
-        dr_round(x + sw - 54, y + 299, 40, 14, 3, cc(0, 0, 0), .5f);
-        dr_round(x + 14, y + 298, 40, 14, 3, e->mute[t] ? RED : KEY, 1.f);
-        dr_text_c(x + 34, y + 302, "MUTE", TXT_M, e->mute[t] ? BG : DIM, 1.f);
-        dr_round(x + sw - 54, y + 298, 40, 14, 3, e->solo[t] ? ACC : KEY, 1.f);
-        dr_text_c(x + sw - 34, y + 302, "SOLO", TXT_M, e->solo[t] ? BG : DIM, 1.f);
-    }
-    if (u->dmenu_open) {   /* SELECT: the same tape tools as the deck */
-        menu_box("TAPE TOOLS", u->dmenu_items, u->dmenu_n, u->dmenu_row);
-        hints(G_UP G_DOWN " CHOOSE   A DO IT   SELECT CLOSE");
-        return;
-    }
     {
-        static const char *K[3] = { "PAN", "HIGH", "LOW" };
-        char h[160];
-        snprintf(h, sizeof(h), G_UP G_DOWN " LEVEL   Y+" G_LEFT G_RIGHT " %s   Y NEXT KNOB   A MUTE   SELECT TOOLS", K[u->mix_knob % 3]);
+        static const char *H[3] = { "START", "END", "SPEED" };
+        char h[96];
+        snprintf(h, sizeof(h), G_UP G_DOWN " TRACK   L1/R1 PICK   " G_LEFT G_RIGHT " %s   A ON/OFF   START PRINT", H[u->bench_handle % 3]);
         hints(h);
     }
 }
 
-/* ---------- SHELF ---------- */
 
 static void shelf(const UiState *u)
 {
@@ -1007,20 +916,14 @@ static void backdrop(void);
 
 typedef struct { const char *k, *v; } GLine;
 static const GLine G_BENCH[] = {
-    { "A", "PUT THE TRACK ON THE BENCH: IT LOOPS ON ITS OWN" },
-    { "L1/R1", "CHOOSE THE START, THE END OR THE SPLICE" },
-    { "LEFT/RIGHT", "MOVE IT" }, { "UP/DOWN", "SPEED AND PITCH" },
+    { "UP/DOWN", "CHOOSE A TRACK" },
+    { "A", "ON / OFF THE BENCH (ANY EDIT PUTS IT ON)" },
+    { "L1/R1", "WHAT LEFT/RIGHT MOVES: START, END OR SPEED" },
+    { "LEFT/RIGHT", "MOVE IT" },
     { "Y", "HALF SPEED, DOUBLE SPEED, NORMAL" },
     { "X", "FORWARDS / BACKWARDS" },
     { "START", "PRINT IT BACK ONTO THE TAPE (X UNDOES)" },
     { "SELECT", "CLEAR THE BENCH" }, { NULL, NULL } };
-static const GLine G_MIX[] = {
-    { "LEFT/RIGHT", "CHOOSE A TRACK" }, { "UP/DOWN", "ITS LEVEL" },
-    { "Y TAP", "CHOOSE A KNOB: PAN, HIGH EQ, LOW EQ" },
-    { "Y+LEFT/RIGHT", "TURN THAT KNOB" },
-    { "A / X", "MUTE / SOLO" },
-    { "START", "BOUNCE THE OTHERS ONTO THIS TRACK (EQ INCLUDED)" },
-    { "SELECT", "TAPE TOOLS, AS ON THE DECK (CLEAR IS THERE)" }, { NULL, NULL } };
 static const GLine G_SHELF[] = {
     { "A", "PUT THE TAPE IN THE DECK.  HOLD: LISTEN" },
     { "Y", "A NEW TAPE" }, { "X", "A NEW NAME (KEEP PRESSING)" },
@@ -1030,7 +933,7 @@ static const GLine G_SHELF[] = {
 
 static void guide(const UiState *u)
 {
-    static const char *TITLE[GUIDE_PAGES] = { "THE DECK", "THE BENCH", "THE MIXER", "THE SHELF" };
+    static const char *TITLE[GUIDE_PAGES] = { "THE DECK", "THE BENCH", "THE SHELF" };
     backdrop();
     int pg = u->guide_page % GUIDE_PAGES;
     dr_text_c(SCR_W / 2, 22, u->first_time && pg == 0 ? "WELCOME TO FERRIC" : TITLE[pg], 2, ACC, 1.f);
@@ -1050,8 +953,8 @@ static void guide(const UiState *u)
             { "START", "AT THE START, THEN AT THE END: IT LOOPS" },
             { "Y", "TAKES REPLACE, OR ADD ON TOP (FOR LAYERING)" },
             { "L1/R1", "TAP TO JUMP (START, ZERO, LOOP, END), HOLD TO WIND" },
-            { "SELECT", "TAPE TOOLS: MUTE, ZERO, COPY, CUT, PASTE, CLEAR" },
-            { "L2/R2", "BENCH, MIXER, SHELF, SETUP" },
+            { "SELECT", "TAPE TOOLS: MUTE, PAN, ZERO, COPY, PASTE, BOUNCE, CLEAR" },
+            { "L2/R2", "BENCH, SHELF, SETUP" },
             { "MENU", "BACK TO THE DECK. ON THE DECK: THIS GUIDE" },
         };
         for (size_t i = 0; i < sizeof(L) / sizeof(L[0]); i++) {
@@ -1061,7 +964,7 @@ static void guide(const UiState *u)
             y += i < 2 ? 15 : 16;
         }
     } else {
-        const GLine *G = pg == 1 ? G_BENCH : pg == 2 ? G_MIX : G_SHELF;
+        const GLine *G = pg == 1 ? G_BENCH : G_SHELF;
         y = 74;
         for (int i = 0; G[i].k; i++) { dr_text_r(132, y, G[i].k, TXT_M, INK, 1.f); dr_text(146, y, G[i].v, TXT_M, DIM, 1.f); y += 20; }
         dr_text_c(SCR_W / 2, y + 14, "EVERY SCREEN ALSO HAS:  B PLAY/STOP   L2/R2 SCREENS   MENU THE DECK", TXT_M, DIM, 1.f);
@@ -1108,7 +1011,6 @@ void view_draw(uint32_t *fb, const UiState *u)
     switch (u->tab) {
     case TAB_DECK: deck(u); break;
     case TAB_BENCH: bench(u); break;
-    case TAB_MIXER: mixer(u); break;
     case TAB_SHELF: shelf(u); break;
     case TAB_SETUP: setup(u); break;
     }

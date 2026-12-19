@@ -51,7 +51,7 @@ static float bpm = 100.f;
 static int guide_page;                       /* the guide: one page for each screen */
 static int dmenu_open, dmenu_row;            /* the deck's TAPE TOOLS menu */
 static double zero_pos = -1;                 /* the counter's zero point, -1: none */
-static int mix_knob, y_used;                 /* the MIXER's knob that Y + LEFT/RIGHT turns: PAN, HIGH, LOW */    /* how loud that first sound is; stop after this much silence (0: never) */
+    /* how loud that first sound is; stop after this much silence (0: never) */
 static long cal_frames = 0, cal_cushion = 0, trim = 0;   /* the measured round trip, and a nudge */
 static char out_key[96] = "";
 static int seen_guide;
@@ -241,6 +241,7 @@ static int load_tape(int id)
     TapeInfo t;
     if (!store_load(id, &t)) return 0;
     cur = t;
+    for (int k = 0; k < NTRK; k++) engine_set_solo(k, 0);   /* no mixer any more: nothing stays soloed */
     tape_id = id; played_this_load = 0;
     pending_tracks = 0; pending_meta = 0;
     mark();
@@ -699,7 +700,7 @@ static void jump(int dir)
     engine_locate(best);
 }
 
-static const char *HANDLES[3] = { "START", "END", "SPLICE" };
+static const char *HANDLES[3] = { "START", "END", "SPEED" };
 
 /* a track, or the pair it records with when INPUTS is TWO */
 static const char *trk_name(int t)
@@ -712,16 +713,22 @@ static const char *trk_name(int t)
 }
 
 /* the deck's TAPE TOOLS (SELECT) */
-enum { D_MUTE, D_ZERO, D_COPY, D_CUT, D_PASTE, D_CLEAR, D_COUNT };
+enum { D_MUTE, D_PAN, D_ZERO, D_COPY, D_CUT, D_PASTE, D_BOUNCE, D_CLEAR, D_COUNT };
 static char dmenu_items[D_COUNT][48];
 static void dmenu_labels(void)
 {
     EngineView v; engine_view(&v);
     snprintf(dmenu_items[D_MUTE], 48, "%s TRACK %d", v.mute[sel] ? "UNMUTE" : "MUTE", sel + 1);
+    {
+        float p = v.pan[sel];
+        const char *pn = p < -.75f ? "LEFT" : p < -.25f ? "HALF LEFT" : p > .75f ? "RIGHT" : p > .25f ? "HALF RIGHT" : "CENTRE";
+        snprintf(dmenu_items[D_PAN], 48, "PAN TRACK %d   < %s >", sel + 1, pn);
+    }
     snprintf(dmenu_items[D_ZERO], 48, "SET THE ZERO HERE");
     snprintf(dmenu_items[D_COPY], 48, "COPY THE LOOP ON TRACK %d", sel + 1);
     snprintf(dmenu_items[D_CUT], 48, "CUT THE LOOP FROM TRACK %d", sel + 1);
     snprintf(dmenu_items[D_PASTE], 48, "PASTE ONTO TRACK %d HERE", sel + 1);
+    snprintf(dmenu_items[D_BOUNCE], 48, "BOUNCE THE OTHERS ONTO %d...", sel + 1);
     snprintf(dmenu_items[D_CLEAR], 48, "CLEAR TRACK %d...", sel + 1);
 }
 static void dmenu_do(int m)
@@ -748,6 +755,8 @@ static void dmenu_do(int m)
         else if (n > 0) say("PASTED %.1f S %sTRACK %d (X UNDOES)", n / r, rec_mode == MODE_ADD ? "ON TOP OF " : "ONTO ", sel + 1);
         nlog("paste %ld on track %d", n, sel + 1);
     } break;
+    case D_PAN: break;   /* LEFT/RIGHT turn it */
+    case D_BOUNCE: ask(C_BOUNCE, B_A, "BOUNCE THE OTHER PLAYING TRACKS ONTO TRACK %d? A AGAIN", sel + 1); break;
     case D_CLEAR:
         if (!v.used[sel]) { say("TRACK %d IS ALREADY EMPTY", sel + 1); break; }
         ask(C_CLEAR, B_A, "CLEAR TRACK %d? A AGAIN (X ON THE DECK UNDOES)", sel + 1);
@@ -772,14 +781,42 @@ static void bench_toggle(const EngineView *v)
     say("TRACK %d IS ON THE BENCH", sel + 1);
 }
 
+static void choose_track(int dir)
+{
+    EngineView v; engine_view(&v);
+    sel = (sel + (dir > 0 ? 1 : NTRK - 1)) % NTRK; mark();
+    if (v.armed >= 0) {   /* the arm goes with the chosen track */
+        if (v.bench_on[sel] || (pair_in && v.bench_on[sel ^ 1])) { engine_arm(-1); say("TRACK %d IS ON THE BENCH: NOT ARMED", sel + 1); }
+        else { engine_arm(sel); say("%s ARMED", trk_name(sel)); }
+    }
+}
+
+/* the bench's edits put the track on the bench first, so there's no "A first" */
+static int bench_ready(void)
+{
+    BenchSet s; engine_bench_get(sel, &s);
+    if (s.on) return 1;
+    EngineView v; engine_view(&v);
+    bench_toggle(&v);
+    engine_bench_get(sel, &s);
+    return s.on;
+}
+
 static void bench_move(int dir, double held_for)
 {
+    if (!bench_ready()) return;
     BenchSet b; engine_bench_get(sel, &b);
-    if (!b.on) { say("A FIRST: PUT TRACK %d ON THE BENCH", sel + 1); return; }
+    if (bench_handle == 2) {   /* varispeed: pitch moves with speed, like real tape */
+        b.semi += dir * (held_for < 1.0 ? 0.25f : 1.f);
+        b.semi = b.semi < -24.f ? -24.f : b.semi > 24.f ? 24.f : b.semi;
+        engine_bench_set(sel, &b);
+        engine_bench_get(sel, &b);
+        say("SPEED X%.2f (%+.2f SEMITONES)", powf(2.f, b.semi / 12.f), b.semi);
+        return;
+    }
     long step = (long)(acfg.rate * (held_for < 1.0 ? 0.01 : held_for < 2.0 ? 0.05 : 0.2)) * dir;
     if (bench_handle == 0) b.in += step;
     else if (bench_handle == 1) b.out += step;
-    else b.shift += step;
     engine_bench_set(sel, &b);
 }
 
@@ -788,41 +825,15 @@ static void repeatable(int b)
     EngineView v; engine_view(&v);
     if (tab == TAB_BENCH) {
         if (b == B_LEFT || b == B_RIGHT) bench_move(b == B_RIGHT ? 1 : -1, clock_now() - held_t[b]);
-        if (b == B_UP || b == B_DOWN) {
-            BenchSet s; engine_bench_get(sel, &s);
-            if (!s.on) { say("A FIRST: PUT TRACK %d ON THE BENCH", sel + 1); return; }
-            s.semi += b == B_UP ? 0.25f : -0.25f;
-            engine_bench_set(sel, &s);
-            engine_bench_get(sel, &s);
-            say("SPEED X%.2f (%+.2f SEMITONES)", powf(2.f, s.semi / 12.f), s.semi);
-        }
         return;
     }
-    if (tab == TAB_DECK || tab == TAB_MIXER) {
-        /* the deck stacks its tracks, so there Up/Down choose and Left/Right turn the level; the mixer's faders stand side by side, so there it is the other way round */
-        int lvl_dn = tab == TAB_DECK ? B_LEFT : B_DOWN, lvl_up = tab == TAB_DECK ? B_RIGHT : B_UP;
-        if (b == lvl_up || b == lvl_dn) {
-            float nv = v.vol[sel] + (b == lvl_up ? 0.025f : -0.025f);
+    if (tab == TAB_DECK) {
+        if (b == B_LEFT || b == B_RIGHT) {
+            float nv = v.vol[sel] + (b == B_RIGHT ? 0.025f : -0.025f);
             nv = nv < 0.f ? 0.f : nv > 1.25f ? 1.25f : nv;
             engine_set_vol(sel, nv);
-            if (tab == TAB_DECK) {
-                if (nv < 0.001f) say("TRACK %d LEVEL OFF", sel + 1);
-                else say("TRACK %d LEVEL %+.1f DB", sel + 1, 20.f * log10f(nv));
-            }
-        }
-        if (tab == TAB_MIXER && held[B_Y] && (b == B_LEFT || b == B_RIGHT)) {
-            y_used = 1;
-            if (mix_knob == 0) {
-                float p = v.pan[sel] + (b == B_RIGHT ? 0.05f : -0.05f);
-                if (fabsf(p) < 0.026f) p = 0.f;
-                engine_set_pan(sel, p);
-            } else {
-                float lo = v.eq_lo[sel], hi = v.eq_hi[sel], d = b == B_RIGHT ? 1.f : -1.f;
-                if (mix_knob == 1) hi = fminf(12.f, fmaxf(-12.f, hi + d)); else lo = fminf(12.f, fmaxf(-12.f, lo + d));
-                engine_set_eq(sel, lo, hi);
-                say("TRACK %d %s %+.0f DB", sel + 1, mix_knob == 1 ? "HIGH" : "LOW", mix_knob == 1 ? hi : lo);
-                mark();
-            }
+            if (nv < 0.001f) say("TRACK %d LEVEL OFF", sel + 1);
+            else say("TRACK %d LEVEL %+.1f DB", sel + 1, 20.f * log10f(nv));
         }
     } else if (tab == TAB_SETUP && (b == B_LEFT || b == B_RIGHT) &&
                (setup_row == S_GAIN || setup_row == S_TRIGGER || setup_row == S_TEMPO || setup_row == S_LATENCY || setup_row == S_KEEP || setup_row == S_LEVEL)) setup_change(b == B_RIGHT ? 1 : -1);
@@ -834,13 +845,7 @@ static void tab_press(int b, double now)
     switch (tab) {
     case TAB_DECK:
         switch (b) {
-        case B_UP: case B_DOWN:
-            sel = (sel + (b == B_DOWN ? 1 : NTRK - 1)) % NTRK; mark();
-            if (v.armed >= 0) {   /* the arm goes with the chosen track */
-                if (v.bench_on[sel] || (pair_in && v.bench_on[sel ^ 1])) { engine_arm(-1); say("TRACK %d IS ON THE BENCH: NOT ARMED", sel + 1); }
-                else { engine_arm(sel); say("%s ARMED", trk_name(sel)); }
-            }
-            break;
+        case B_UP: case B_DOWN: choose_track(b == B_DOWN ? 1 : -1); break;
         case B_LEFT: case B_RIGHT: repeatable(b); break;
         case B_A: {
             AudioStatus as; audio_status(&as);
@@ -888,16 +893,19 @@ static void tab_press(int b, double now)
         BenchSet s; engine_bench_get(sel, &s);
         switch (b) {
         case B_A: bench_toggle(&v); break;
+        case B_UP: case B_DOWN: choose_track(b == B_DOWN ? 1 : -1); break;
         case B_L1: case B_R1: bench_handle = (bench_handle + (b == B_R1 ? 1 : 2)) % 3; say("LEFT/RIGHT MOVES THE %s", HANDLES[bench_handle]); break;
-        case B_LEFT: case B_RIGHT: case B_UP: case B_DOWN: repeatable(b); break;
+        case B_LEFT: case B_RIGHT: repeatable(b); break;
         case B_Y:
-            if (!s.on) { say("A FIRST: PUT TRACK %d ON THE BENCH", sel + 1); break; }
+            if (!bench_ready()) break;
+            engine_bench_get(sel, &s);
             s.semi = s.semi == 0.f ? -12.f : s.semi == -12.f ? 12.f : 0.f;
             engine_bench_set(sel, &s);
             say("SPEED X%s", s.semi == -12.f ? "1/2" : s.semi == 12.f ? "2" : "1");
             break;
         case B_X:
-            if (!s.on) { say("A FIRST: PUT TRACK %d ON THE BENCH", sel + 1); break; }
+            if (!bench_ready()) break;
+            engine_bench_get(sel, &s);
             s.rev = s.rev ? 0 : 1; engine_bench_set(sel, &s);
             say(s.rev ? "BACKWARDS" : "FORWARDS");
             break;
@@ -912,23 +920,6 @@ static void tab_press(int b, double now)
         default: break;
         }
     } break;
-    case TAB_MIXER:
-        switch (b) {
-        case B_LEFT: case B_RIGHT:
-            if (held[B_Y]) repeatable(b);
-            else { sel = (sel + (b == B_RIGHT ? 1 : NTRK - 1)) % NTRK; mark(); }
-            break;
-        case B_UP: case B_DOWN: repeatable(b); break;
-        case B_A:
-            engine_set_mute(sel, !v.mute[sel]);
-            break;
-        case B_X: engine_set_solo(sel, !v.solo[sel]); break;
-        case B_Y: y_used = 0; break;
-        case B_START: ask(C_BOUNCE, B_START, "BOUNCE THE OTHER TRACKS ONTO TRACK %d? START AGAIN", sel + 1); break;
-        case B_SELECT: dmenu_open = 1; dmenu_labels(); break;
-        default: break;
-        }
-        break;
     case TAB_SHELF: {
         const int cols = 3;
         switch (b) {
@@ -1026,7 +1017,14 @@ static void press(int b)
         swallow[b] = 1;
         if (b == B_UP) dmenu_row = (dmenu_row + D_COUNT - 1) % D_COUNT;
         else if (b == B_DOWN) dmenu_row = (dmenu_row + 1) % D_COUNT;
-        else if (b == B_A) { dmenu_open = 0; dmenu_do(dmenu_row); }
+        else if (dmenu_row == D_PAN && (b == B_LEFT || b == B_RIGHT)) {   /* five places: left, half, centre, half, right */
+            EngineView pv; engine_view(&pv);
+            float p = roundf(pv.pan[sel] * 2.f) / 2.f + (b == B_RIGHT ? .5f : -.5f);
+            engine_set_pan(sel, p < -1.f ? -1.f : p > 1.f ? 1.f : p);
+            mark();
+        }
+        else if (b == B_A && dmenu_row != D_PAN) { dmenu_open = 0; dmenu_do(dmenu_row); }
+        else if (b == B_A) {}
         else dmenu_open = 0;
         return;
     }
@@ -1086,14 +1084,8 @@ static void release(int b)
     }
     if (b == B_L1 || b == B_R1) {
         if (shuttling) { engine_shuttle(0); shuttling = 0; }
-        else if (tab == TAB_DECK || tab == TAB_MIXER) jump(b == B_L1 ? -1 : 1);
+        else if (tab == TAB_DECK) jump(b == B_L1 ? -1 : 1);
     }
-    if (b == B_Y && tab == TAB_MIXER && !y_used) {   /* a tap of Y: the next knob */
-        static const char *K[3] = { "PAN", "HIGH EQ", "LOW EQ" };
-        mix_knob = (mix_knob + 1) % 3;
-        say("HOLD Y, LEFT/RIGHT TURNS %s", K[mix_knob]);
-    }
-    if (b == B_Y) y_used = 1;
     if (b == B_MENU && menu_t > 0 && clock_now() - menu_t < 1.0) {
         if (tab == TAB_DECK) { guide_open = 1; guide_page = 0; }   /* on the deck: what the buttons do */
         tab = TAB_DECK; mark();
@@ -1106,7 +1098,7 @@ static void held_buttons(double now)
     if (pocket) return;
     if (a_on_shelf && held[B_A] && !previewing && tab == TAB_SHELF && now - a_down_t > 0.45) { preview_start(); if (!previewing) a_on_shelf = 0; }
     /* wind while L1/R1 are held */
-    if (!shuttling && (tab == TAB_DECK || tab == TAB_MIXER)) {
+    if (!shuttling && tab == TAB_DECK) {
         if (held[B_L1] && !swallow[B_L1] && now - held_t[B_L1] > 0.25) { engine_shuttle(-1); shuttling = -1; }
         else if (held[B_R1] && !swallow[B_R1] && now - held_t[B_R1] > 0.25) { engine_shuttle(1); shuttling = 1; }
     }
@@ -1380,7 +1372,6 @@ int main(int argc, char **argv)
         u.sel = sel;
         u.tape = &cur;
         u.shelf = shelf_list; u.shelf_n = shelf_n; u.shelf_sel = shelf_sel;
-        u.pan_mode = held[B_Y];
         u.setup_n = setup_nvis; u.setup_row = setup_pos;
         for (int i = 0; i < setup_nvis; i++) {
             int r = SETUP_ORDER[setup_vis[i]];
@@ -1423,7 +1414,7 @@ int main(int argc, char **argv)
         u.previewing = previewing;
         u.rec_wait = rec_wait; u.trig_db = trig_db;
         u.guide_page = guide_page; u.pair_in = pair_in; u.bpm = bpm;
-        u.mix_knob = mix_knob; u.zero_pos = zero_pos;
+        u.zero_pos = zero_pos;
         u.dmenu_open = dmenu_open; u.dmenu_row = dmenu_row; u.dmenu_n = D_COUNT;
         if (dmenu_open) dmenu_labels();
         for (int i = 0; i < D_COUNT; i++) u.dmenu_items[i] = dmenu_items[i];

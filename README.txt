@@ -22,7 +22,7 @@ until you do, so the cable can't howl.
 
 EVERYWHERE
 B             play / stop
-L2 / R2       change screen: DECK, BENCH, MIXER, SHELF, SETUP
+L2 / R2       change screen: DECK, BENCH, SHELF, SETUP
 MENU          back to the DECK. On the DECK: what the buttons do, a page for each
               screen (Left/Right turns the pages). Hold to quit; your tape is saved.
 To close FERRIC: SETUP > QUIT FERRIC, press A twice (or hold MENU).
@@ -41,23 +41,27 @@ START         loop: press at the start, press at the end, it loops. Again: loop 
               You can keep recording while it loops, and add layers with Y.
 SELECT        TAPE TOOLS:
                 MUTE the track
+                PAN it: Left/Right, from LEFT through CENTRE to RIGHT
                 SET THE ZERO HERE (like the counter's zero return: L1 stops there)
                 COPY / CUT THE LOOP: the stretch between the loop points, on the
                   chosen track. PASTE ONTO TRACK n HERE lays it from where the
                   tape is, on any track or any tape (on top, when takes ADD ON).
                   X undoes a cut or a paste.
+                BOUNCE THE OTHERS ONTO n: mix the other playing tracks onto this
+                  one (asks first: A again; X undoes)
                 CLEAR TRACK n (asks first: A again; X undoes)
 L1 / R1       tap: jump back / forward (start, zero, loop points, end of tape)
               hold: rewind / wind forward
 Under the meters, the click's tempo shows while the click is on.
 
-BENCH  (tape-loop edits on the track chosen on the DECK)
-A             put the track on the bench: it loops on its own (the deck loop, or
-              2 s around the tape). A again: back to plain tape, settings kept.
-L1 / R1       choose what Left/Right moves: START edge, END edge, or SPLICE
-              (where the loop starts; the join stays put)
-Left / Right  move it (hold to go faster)
-Up / Down     varispeed: pitch moves with speed, like real tape
+BENCH  (tape-loop edits)
+Up / Down     choose a track, as on the DECK
+A             on / off the bench: on, it loops on its own (the deck loop, or 2 s
+              around the tape). Off: back to plain tape, settings kept.
+              Any edit below puts the track on the bench by itself.
+L1 / R1       choose what Left/Right moves: START edge, END edge, or SPEED
+Left / Right  move it (hold to go faster). SPEED is varispeed: pitch moves with
+              speed, like real tape.
 Y             1/2 speed, double speed, normal
 X             forwards / backwards
 START         print it onto the track (press twice): along the whole tape, or
@@ -66,14 +70,6 @@ SELECT        clear the bench for this track
 Benched tracks loop at their own lengths and speeds while the tape rolls, so
 they drift against each other. L1 on the DECK (back to the start) lines them
 all up again. A track on the bench can't be recorded on: print it or take it off.
-
-MIXER
-Up / Down     level
-Tap Y         choose a knob: PAN, HIGH EQ (10 kHz), LOW EQ (100 Hz)
-Hold Y + Left / Right   turn it (EQ: up to 12 dB either way; bounces include it)
-A             mute       X                       solo
-START         bounce: mix the other playing tracks onto this one (press twice)
-SELECT        TAPE TOOLS, the same as on the DECK (CLEAR TRACK is there)
 
 SHELF
 D-pad         browse your tapes       L1 / R1   a page at a time
