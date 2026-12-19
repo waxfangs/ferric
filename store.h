@@ -49,6 +49,8 @@ void store_name(unsigned seed, char *out, int n);
 
 /* the shelf */
 int  store_copy(const TapeInfo *src, TapeInfo *made);   /* a new tape with the same sound (copies in the background) */
+int  store_erased_count(void);                 /* tapes waiting in erased/ */
+int  store_purge(void);                         /* delete everything in erased/ for good: how many tapes went */
 int  store_unerase(void);                    /* the last tape taken off the shelf, back on it: its id, 0 if none */
 long store_preview(const TapeInfo *t, float *lr, long max);   /* a stereo mix from its loop (or start), for a quick listen */
 

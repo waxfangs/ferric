@@ -431,6 +431,47 @@ int store_copy(const TapeInfo *src, TapeInfo *made)
     return n.id;
 }
 
+/* the files of one erased tape, then its folder (a tape folder holds only plain files) */
+static void rm_tape(const char *dir)
+{
+    DIR *d = opendir(dir);
+    if (d) {
+        struct dirent *e;
+        while ((e = readdir(d))) {
+            if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+            char p[600]; snprintf(p, sizeof(p), "%s/%.250s", dir, e->d_name);
+            remove(p);
+        }
+        closedir(d);
+    }
+    rmdir(dir);
+}
+
+int store_erased_count(void)
+{
+    DIR *d = opendir("erased");
+    if (!d) return 0;
+    int n = 0; struct dirent *e;
+    while ((e = readdir(d))) if (!strncmp(e->d_name, "tape-", 5)) n++;
+    closedir(d);
+    return n;
+}
+
+int store_purge(void)
+{
+    store_wait();
+    DIR *d = opendir("erased");
+    if (!d) return 0;
+    int n = 0; struct dirent *e;
+    while ((e = readdir(d))) {
+        if (strncmp(e->d_name, "tape-", 5)) continue;   /* only what erase put there */
+        char p[300]; snprintf(p, sizeof(p), "erased/%.250s", e->d_name);
+        rm_tape(p); n++;
+    }
+    closedir(d);
+    return n;
+}
+
 int store_unerase(void)
 {
     store_wait();

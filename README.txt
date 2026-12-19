@@ -87,8 +87,10 @@ Hold A        a quick listen (20 s from its loop or start), the deck stays as it
 Y             a new blank tape
 X             a new name for it
 SELECT        more: COPY THIS TAPE (try something wild on the copy), MIX IT DOWN
-              to a stereo WAV, BRING BACK THE LAST ERASED
-START         take it off the shelf (press twice; it goes to erased/, never deleted)
+              to a stereo WAV, BRING BACK THE LAST ERASED, DELETE THE ERASED TAPES
+              FOR GOOD (A twice; this one has no undo and frees the card's space)
+START         take it off the shelf (press twice; it waits in erased/ so you can
+              bring it back, until you delete the erased tapes for good)
 
 SETUP also has
 SOUND STARTS A TAKE AT  how loud the first sound has to be. Set it just above

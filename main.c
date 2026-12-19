@@ -560,7 +560,7 @@ static void setup_change(int dir)
 }
 
 /* ---------- asking before something big ---------- */
-enum { C_NONE, C_BOUNCE, C_CLEAR, C_ERASE, C_PRINT, C_MIX, C_QUIT, C_RECEIVE };
+enum { C_NONE, C_BOUNCE, C_CLEAR, C_ERASE, C_PRINT, C_MIX, C_QUIT, C_RECEIVE, C_PURGE };
 static int confirm_what, confirm_btn;
 static double confirm_t;
 static char confirm_text[96];
@@ -596,6 +596,10 @@ static void do_confirmed(void)
         save_now();
         export_after_save = 1;
         say("%s IS IN THE DECK, MIXING IT DOWN...", cur.name);
+    } else if (w == C_PURGE) {
+        int n = store_purge();
+        say("%d ERASED TAPE%s DELETED", n, n == 1 ? "" : "S");
+        nlog("deleted %d erased tapes for good", n);
     } else if (w == C_ERASE && shelf_sel < shelf_n) {
         int id = shelf_list[shelf_sel].id;
         char nm[32]; snprintf(nm, sizeof(nm), "%s", shelf_list[shelf_sel].name);
@@ -606,13 +610,13 @@ static void do_confirmed(void)
             new_tape();
         } else store_erase(id);
         refresh_shelf();
-        say("%s IS IN THE ERASED FOLDER", nm);
+        say("%s IS OFF THE SHELF (SELECT: BRING IT BACK, OR DELETE IT FOR GOOD)", nm);
     }
 }
 
 /* ---------- the shelf's extras ---------- */
-enum { M_COPY, M_MIX, M_UNERASE, M_COUNT };
-static const char *MENU_ITEMS[M_COUNT] = { "COPY THIS TAPE", "MIX IT DOWN TO A WAV", "BRING BACK THE LAST ERASED" };
+enum { M_COPY, M_MIX, M_UNERASE, M_PURGE, M_COUNT };
+static const char *MENU_ITEMS[M_COUNT] = { "COPY THIS TAPE", "MIX IT DOWN TO A WAV", "BRING BACK THE LAST ERASED", "DELETE THE ERASED TAPES FOR GOOD" };
 static int menu_open, menu_row;
 static int name_undo_id;
 static unsigned name_undo_seed;
@@ -639,7 +643,7 @@ static void rename_tape(TapeInfo *t, unsigned seed)
 static void menu_do(int m)
 {
     menu_open = 0;
-    if (shelf_sel >= shelf_n && m != M_UNERASE) return;
+    if (shelf_sel >= shelf_n && m != M_UNERASE && m != M_PURGE) return;
     TapeInfo *t = &shelf_list[shelf_sel];
     switch (m) {
     case M_COPY:
@@ -653,6 +657,11 @@ static void menu_do(int m)
         export_after_save = 1;
         say("MIXING DOWN %s...", cur.name);
         break;
+    case M_PURGE: {
+        int n = store_erased_count();
+        if (!n) { say("NOTHING IN THE ERASED FOLDER"); break; }
+        ask(C_PURGE, B_A, "DELETE %d ERASED TAPE%s FOR GOOD? NO UNDO. A AGAIN", n, n == 1 ? "" : "S");
+    } break;
     case M_UNERASE: {
         int id = store_unerase();
         if (!id) { say("NOTHING IN THE ERASED FOLDER"); break; }
