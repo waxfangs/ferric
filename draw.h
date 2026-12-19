@@ -31,6 +31,7 @@ void dr_ring(float cx, float cy, float r, Col c, float a);
 void dr_glow(float cx, float cy, float r, Col c, float a);                 /* additive halo */
 void dr_hline(int x0, int x1, int y, Col c, float a);
 void dr_vline(int x, int y0, int y1, Col c, float a);
+#define TXT_M 15   /* the small text a size up (7x10 letters, 8 apart); 1 is the smallest */
 int  dr_text(int x, int y, const char *s, int scale, Col c, float a);      /* returns width */
 int  dr_text_w(const char *s, int scale);
 void dr_text_c(int cx, int y, const char *s, int scale, Col c, float a);

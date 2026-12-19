@@ -212,9 +212,15 @@ static void font_init(void)
     font_ready = 1;
 }
 
+/* TXT_M: the small text a size up, for what has to be read on the Brick's small screen.
+ * The 5x7 letters are drawn 7 wide and 10 tall, 8 apart, so the strokes stay even. */
+static const uint8_t M_COLS[5] = { 2, 1, 1, 1, 2 };
+static const uint8_t M_ROWS[7] = { 2, 1, 2, 1, 1, 2, 1 };
+
 int dr_text_w(const char *s, int scale)
 {
     int n = (int)strlen(s);
+    if (scale == TXT_M) return n ? n * 8 - 1 : 0;
     return n ? (n * 6 - 1) * scale : 0;
 }
 
@@ -222,6 +228,30 @@ int dr_text(int x, int y, const char *s, int scale, Col c, float a)
 {
     if (!font_ready) font_init();
     int x0 = x;
+    if (scale == TXT_M && x + (int)strlen(s) * 8 - 1 > SCR_W - 4 && x < SCR_W)
+        return dr_text(x, y + 1, s, 1, c, a);        /* would run off the screen: the smallest letters */
+    if (scale == TXT_M) {
+        for (; *s; s++) {
+            unsigned char ch = (unsigned char)*s;
+            if (ch >= 'a' && ch <= 'z') ch = (unsigned char)(ch - 32);
+            if (ch < 128) {
+                int yy = y;
+                for (int r = 0; r < 7; r++) {
+                    uint8_t bits = font[ch][r];
+                    int xx = x;
+                    for (int cc = 0; cc < 5; cc++) {
+                        if (bits & (1 << (4 - cc)))
+                            for (int sy = 0; sy < M_ROWS[r]; sy++)
+                                for (int sx = 0; sx < M_COLS[cc]; sx++) put(xx + sx, yy + sy, c, a);
+                        xx += M_COLS[cc];
+                    }
+                    yy += M_ROWS[r];
+                }
+            }
+            x += 8;
+        }
+        return x - x0 - 1;
+    }
     for (; *s; s++) {
         unsigned char ch = (unsigned char)*s;
         if (ch >= 'a' && ch <= 'z') ch = (unsigned char)(ch - 32);
@@ -240,7 +270,11 @@ int dr_text(int x, int y, const char *s, int scale, Col c, float a)
     return x - x0 - scale;
 }
 
-void dr_text_c(int cx, int y, const char *s, int scale, Col c, float a) { dr_text(cx - dr_text_w(s, scale) / 2, y, s, scale, c, a); }
+void dr_text_c(int cx, int y, const char *s, int scale, Col c, float a)
+{
+    if (scale == TXT_M && dr_text_w(s, TXT_M) > SCR_W - 8) { scale = 1; y++; }   /* too wide for the screen */
+    dr_text(cx - dr_text_w(s, scale) / 2, y, s, scale, c, a);
+}
 void dr_text_r(int rx, int y, const char *s, int scale, Col c, float a) { dr_text(rx - dr_text_w(s, scale), y, s, scale, c, a); }
 
 void dr_brightness(float k)
