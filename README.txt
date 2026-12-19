@@ -46,6 +46,7 @@ SELECT        TAPE TOOLS:
                   chosen track. PASTE ONTO TRACK n HERE lays it from where the
                   tape is, on any track or any tape (on top, when takes ADD ON).
                   X undoes a cut or a paste.
+                CLEAR TRACK n (asks first: A again; X undoes)
                 WHAT THE BUTTONS DO
 L1 / R1       tap: jump back / forward (start, zero, loop points, end of tape)
               hold: rewind / wind forward
@@ -97,7 +98,7 @@ Hold Y + Left / Right   turn it (EQ: up to 12 dB either way; bounces include it)
 A             mute       X                       solo
 Hold Y + A    this track goes through the rack (FX) or stays dry (DRY)
 START         bounce: mix the other playing tracks onto this one (press twice)
-SELECT        clear this track (press twice; X on the DECK undoes it)
+SELECT        TAPE TOOLS, the same as on the DECK (CLEAR TRACK is there)
 
 SHELF
 D-pad         browse your tapes       L1 / R1   a page at a time

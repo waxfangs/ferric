@@ -365,7 +365,14 @@ static const char *SETUP_HELP[S_COUNT] = {
     "PRESS A FOR THE ONE-PAGE GUIDE TO THE BUTTONS.",
     "PRESS A TWICE TO CLOSE FERRIC. YOUR TAPE IS SAVED FIRST. (HOLDING MENU FOR A SECOND DOES THE SAME.)",
 };
-static int setup_row;
+static int setup_row = S_INPUTS, setup_pos;   /* setup_row: which setting; setup_pos: where it sits on the screen */
+/* grouped: recording, timing, the tape, the sound out, FERRIC itself */
+static const int SETUP_ORDER[S_COUNT] = { S_INPUTS, S_GAIN, S_MONITOR, S_RECORD, S_TRIGGER, S_SILENCE,
+                                          S_CLICK, S_TEMPO, S_LATENCY, S_MEASURE,
+                                          S_KEEP, S_MOTOR, S_LONGEST, S_IMPORT,
+                                          S_OUTPUT, S_LEVEL,
+                                          S_POCKET, S_GUIDE, S_QUIT };
+static int setup_gap_before(int pos) { int r = SETUP_ORDER[pos]; return pos > 0 && (r == S_CLICK || r == S_KEEP || r == S_OUTPUT || r == S_POCKET); }
 static long cur_latency;
 static char wavs[64][64];
 static int nwavs, wav_sel;
@@ -660,7 +667,7 @@ static const char *trk_name(int t)
 }
 
 /* the deck's TAPE TOOLS (SELECT) */
-enum { D_MUTE, D_ZERO, D_RTZ, D_COPY, D_CUT, D_PASTE, D_GUIDE, D_COUNT };
+enum { D_MUTE, D_ZERO, D_RTZ, D_COPY, D_CUT, D_PASTE, D_CLEAR, D_GUIDE, D_COUNT };
 static char dmenu_items[D_COUNT][48];
 static void dmenu_labels(void)
 {
@@ -671,6 +678,7 @@ static void dmenu_labels(void)
     snprintf(dmenu_items[D_COPY], 48, "COPY THE LOOP ON TRACK %d", sel + 1);
     snprintf(dmenu_items[D_CUT], 48, "CUT THE LOOP FROM TRACK %d", sel + 1);
     snprintf(dmenu_items[D_PASTE], 48, "PASTE ONTO TRACK %d HERE", sel + 1);
+    snprintf(dmenu_items[D_CLEAR], 48, "CLEAR TRACK %d...", sel + 1);
     snprintf(dmenu_items[D_GUIDE], 48, "WHAT THE BUTTONS DO");
 }
 static void dmenu_do(int m)
@@ -701,6 +709,10 @@ static void dmenu_do(int m)
         else if (n > 0) say("PASTED %.1f S %sTRACK %d (X UNDOES)", n / r, rec_mode == MODE_ADD ? "ON TOP OF " : "ONTO ", sel + 1);
         nlog("paste %ld on track %d", n, sel + 1);
     } break;
+    case D_CLEAR:
+        if (!v.used[sel]) { say("TRACK %d IS ALREADY EMPTY", sel + 1); break; }
+        ask(C_CLEAR, B_A, "CLEAR TRACK %d? A AGAIN (X ON THE DECK UNDOES)", sel + 1);
+        break;
     case D_GUIDE: guide_open = 1; guide_page = 0; break;
     }
 }
@@ -843,6 +855,7 @@ static void press(int b)
     if (b == B_B) { if (v.playing) engine_stop(); else engine_play(); return; }
     if (b == B_L2 || b == B_R2) {
         tab = (tab + (b == B_R2 ? 1 : TAB_COUNT - 1)) % TAB_COUNT;
+        toast_t = -10;
         preview_stop(); a_on_shelf = 0;
         if (tab == TAB_SHELF) refresh_shelf();
         if (tab == TAB_SETUP) scan_wavs();
@@ -873,7 +886,7 @@ static void press(int b)
             if (v.bench_on[sel] || (pair_in && v.bench_on[sel ^ 1])) { say("TRACK %d IS ON THE BENCH: PRINT IT OR TAKE IT OFF THERE", (v.bench_on[sel] ? sel : sel ^ 1) + 1); break; }
             if (rec_wait && as.in_ok && v.rec_track < 0) {
                 if (v.armed == sel) { engine_arm(-1); say("%s NOT ARMED", trk_name(sel)); }
-                else { engine_arm(sel); say("%s ARMED: PLAY AND IT RECORDS", trk_name(sel)); }
+                else { engine_arm(sel); say("%s ARMED: YOUR FIRST NOTE STARTS THE TAKE", trk_name(sel)); }
                 nlog("%s track %d", v.armed == sel ? "disarm" : "arm", sel + 1);
                 break;
             }
@@ -1014,10 +1027,7 @@ static void press(int b)
         case B_X: engine_set_solo(sel, !v.solo[sel]); break;
         case B_Y: y_used = 0; break;
         case B_START: ask(C_BOUNCE, B_START, "BOUNCE THE OTHER TRACKS ONTO TRACK %d? START AGAIN", sel + 1); break;
-        case B_SELECT:
-            if (!v.used[sel]) { say("TRACK %d IS ALREADY EMPTY", sel + 1); break; }
-            ask(C_CLEAR, B_SELECT, "CLEAR TRACK %d? SELECT AGAIN", sel + 1);
-            break;
+        case B_SELECT: dmenu_open = 1; dmenu_row = 0; dmenu_labels(); break;
         default: break;
         }
         break;
@@ -1052,8 +1062,8 @@ static void press(int b)
     } break;
     case TAB_SETUP:
         switch (b) {
-        case B_UP: setup_row = (setup_row + S_COUNT - 1) % S_COUNT; break;
-        case B_DOWN: setup_row = (setup_row + 1) % S_COUNT; break;
+        case B_UP: setup_pos = (setup_pos + S_COUNT - 1) % S_COUNT; setup_row = SETUP_ORDER[setup_pos]; break;
+        case B_DOWN: setup_pos = (setup_pos + 1) % S_COUNT; setup_row = SETUP_ORDER[setup_pos]; break;
         case B_LEFT: case B_RIGHT: if (setup_row != S_MEASURE && setup_row != S_GUIDE && setup_row != S_QUIT) setup_change(b == B_RIGHT ? 1 : -1); break;
         case B_A:
             if (setup_row == S_MEASURE) { engine_set_monitor(MON_OFF); engine_calibrate(); say("LISTENING FOR THE CLICKS..."); }
@@ -1375,8 +1385,12 @@ int main(int argc, char **argv)
         u.tape = &cur;
         u.shelf = shelf_list; u.shelf_n = shelf_n; u.shelf_sel = shelf_sel;
         u.pan_mode = held[B_Y];
-        u.setup_n = S_COUNT; u.setup_row = setup_row;
-        for (int i = 0; i < S_COUNT; i++) { u.setup_name[i] = SETUP_NAMES[i]; setup_value(i, u.setup_val[i], sizeof(u.setup_val[i])); }
+        u.setup_n = S_COUNT; u.setup_row = setup_pos;
+        for (int i = 0; i < S_COUNT; i++) {
+            u.setup_name[i] = SETUP_NAMES[SETUP_ORDER[i]];
+            setup_value(SETUP_ORDER[i], u.setup_val[i], sizeof(u.setup_val[i]));
+            u.setup_gap[i] = (unsigned char)setup_gap_before(i);
+        }
         u.setup_help = SETUP_HELP[setup_row];
         u.confirm = confirm_what ? confirm_text : NULL;
         for (int k = 0; k < NTRK; k++) engine_bench_get(k, &u.bench[k]);

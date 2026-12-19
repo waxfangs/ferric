@@ -100,7 +100,9 @@ static void wow(Fx *f, float *l, float *r)
     f->wow[f->wow_w * 2] = *l; f->wow[f->wow_w * 2 + 1] = *r;
     float p = (float)f->wow_w - back;
     while (p < 0) p += (float)f->wow_n;
-    int i = (int)p, j = i + 1 >= f->wow_n ? 0 : i + 1; float fr = p - (float)i;
+    int i = (int)p; if (i >= f->wow_n) i -= f->wow_n; if (i < 0) i = 0;   /* a hair below zero can round up to wow_n */
+    int j = i + 1 >= f->wow_n ? 0 : i + 1; float fr = p - (float)(int)p;
+    if (fr < 0.f || fr >= 1.f) fr = 0.f;
     *l = f->wow[i * 2] + (f->wow[j * 2] - f->wow[i * 2]) * fr;
     *r = f->wow[i * 2 + 1] + (f->wow[j * 2 + 1] - f->wow[i * 2 + 1]) * fr;
     if (++f->wow_w >= f->wow_n) f->wow_w = 0;

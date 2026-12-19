@@ -486,7 +486,7 @@ static const Step RUN1[] = {
     { 76.95, K_TAP, L_L1, 0, NULL, NULL }, { 77.1, K_TAP, L_L1, 0, NULL, NULL },   /* back to the start */
     { 77.2, K_TABS, 6, 0, NULL, NULL },                  /* SETUP */
     { 77.8, K_TAP, L_DOWN, 0, NULL, NULL }, { 77.95, K_TAP, L_DOWN, 0, NULL, NULL }, { 78.1, K_TAP, L_DOWN, 0, NULL, NULL },
-    { 78.25, K_TAP, L_DOWN, 0, NULL, NULL }, { 78.4, K_TAP, L_DOWN, 0, NULL, NULL }, { 78.55, K_TAP, L_DOWN, 0, NULL, NULL },
+    { 78.25, K_TAP, L_DOWN, 0, NULL, NULL },                /* BRING IN A WAV (the tape group) */
     { 78.8, K_SHOT, 0, 0, "21-setup-bring-in", NULL },
     { 79.0, K_TAP, L_A, 0, NULL, NULL },                 /* bring it in */
     { 79.5, K_CHECK, 0, 0, NULL, c_imported },
@@ -506,7 +506,8 @@ static const Step RUN1[] = {
     { 85.4, K_SHOT, 0, 0, "24-shelf-menu", NULL },
     { 85.6, K_TAP, L_SELECT, 0, NULL, NULL },
     { 85.8, K_TABS, 1, 0, NULL, NULL },                  /* SETUP */
-    { 86.1, K_TAP, L_DOWN, 0, NULL, NULL },              /* POCKET MODE */
+    { 85.95, K_TAP, L_DOWN, 0, NULL, NULL }, { 86.05, K_TAP, L_DOWN, 0, NULL, NULL },
+    { 86.15, K_TAP, L_DOWN, 0, NULL, NULL },             /* POCKET MODE (past OUTPUT and LEVEL) */
     { 86.3, K_TAP, L_A, 0, NULL, NULL },
     { 86.9, K_SHOT, 0, 0, "25-pocket", NULL },
     { 87.0, K_TAP, L_B, 0, NULL, NULL },
@@ -534,6 +535,9 @@ static const Step RUN1[] = {
     { 92.9, K_TAP, L_RIGHT, 0, NULL, NULL }, { 93.05, K_TAP, L_RIGHT, 0, NULL, NULL }, { 93.2, K_TAP, L_RIGHT, 0, NULL, NULL },
     { 93.5, K_SHOT, 0, 0, "30-mixer-eq", NULL },
     { 94.0, K_CHECK, 0, 0, NULL, c_eq },
+    { 94.03, K_TAP, L_SELECT, 0, NULL, NULL },           /* SELECT on the mixer: the same tape tools */
+    { 94.12, K_SHOT, 0, 0, "31-mixer-tools", NULL },
+    { 94.14, K_TAP, L_SELECT, 0, NULL, NULL },
     { 94.2, K_TAP, L_MENU, 0, NULL, NULL },
     { 94.6, K_TABS, 6, 0, NULL, NULL },                  /* SETUP: QUIT FERRIC (two rows down from POCKET MODE) */
     { 95.2, K_TAP, L_DOWN, 0, NULL, NULL }, { 95.35, K_TAP, L_DOWN, 0, NULL, NULL },

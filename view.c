@@ -548,7 +548,7 @@ static void deck(const UiState *u)
     if (e->rec_track >= 0 && e->rec_track2 >= 0) { snprintf(b, sizeof(b), "RECORDING %d+%d", imin(e->rec_track, e->rec_track2) + 1, imax(e->rec_track, e->rec_track2) + 1); st = b; sc = RED; }
     else if (e->rec_track >= 0) { snprintf(b, sizeof(b), "RECORDING TRACK %d", e->rec_track + 1); st = b; sc = RED; }
     else if (armed && e->armed2 >= 0) { snprintf(b, sizeof(b), "ARMED %d+%d: PLAY", imin(e->armed, e->armed2) + 1, imax(e->armed, e->armed2) + 1); st = b; sc = RED; }
-    else if (armed) { snprintf(b, sizeof(b), "ARMED %d: PLAY TO RECORD", e->armed + 1); st = b; sc = RED; }
+    else if (armed) { snprintf(b, sizeof(b), "ARMED %d: WAITING FOR A NOTE", e->armed + 1); st = b; sc = RED; }
     else if (e->shuttle < 0) st = "<< REWIND";
     else if (e->shuttle > 0) st = "WIND >>";
     else if (e->playing) { st = "PLAYING"; sc = INK; }
@@ -644,7 +644,7 @@ static void deck(const UiState *u)
             dr_text(46, y + 9, e->armed == t ? "L" : "R", 1, RED, .8f);
         if (e->mute[t]) dr_text(34, y + 24, "M", 1, RED, 1.f);
         if (e->solo[t]) dr_text(44, y + 24, "S", 1, ACC, 1.f);
-        if (e->bench_on[t]) dr_text(34, y + 24, e->mute[t] ? "  B" : "B", 1, TRK[t], 1.f);
+        if (e->bench_on[t]) dr_text_r(lx + lw - 4, y + 4, "ON THE BENCH", 1, TRK[t], .9f);
         /* fader and meter */
         dr_blend(57, y + 6, 2, lh - 12, DEEP, 1.f);
         int fh = (int)(clampf(e->vol[t] / 1.25f, 0, 1) * (lh - 12));
@@ -655,8 +655,8 @@ static void deck(const UiState *u)
     }
     if (e->len == 0 && e->rec_track < 0) {
         char h[64];
-        if (armed) snprintf(h, sizeof(h), "TRACK %d IS ARMED: PLAY AND IT RECORDS", e->armed + 1);
-        else snprintf(h, sizeof(h), u->rec_wait ? "A TO ARM TRACK %d, THEN PLAY" : "A TO RECORD ON TRACK %d", u->sel + 1);
+        if (armed) snprintf(h, sizeof(h), "TRACK %d IS ARMED: PLAY YOUR SYNTH TO START", e->armed + 1);
+        else snprintf(h, sizeof(h), u->rec_wait ? "A TO ARM TRACK %d, THEN PLAY YOUR SYNTH" : "A TO RECORD ON TRACK %d", u->sel + 1);
         dr_text_c(lx + lw / 2 + 10, ly + 2 * lh - 10, "A BLANK TAPE", 2, DIM, 0.9f);
         dr_text_c(lx + lw / 2 + 10, ly + 2 * lh + 12, h, 1, DIM, 0.9f);
     }
@@ -750,7 +750,7 @@ static void bench(const UiState *u)
     dr_text(300, ry + 4, "B PLAY/STOP", 1, DIM, 1.f);
     dr_text(300, ry + 18, "L1 ON THE DECK: ALL LOOPS", 1, DIM, 1.f);
     dr_text(300, ry + 30, "LINE UP AGAIN AT THE START", 1, DIM, 1.f);
-    hints("A BENCH  L1/R1 EDGE  " G_LEFT G_RIGHT " MOVE  " G_UP G_DOWN " SPEED  Y 1/2 2  X FWD/BACK/GRAINS  START PRINT");
+    hints("A BENCH  L1/R1 EDGE  " G_LEFT G_RIGHT " MOVE  " G_UP G_DOWN " SPEED  Y HALF/DOUBLE  X REV/GRAINS  START PRINT");
 }
 
 /* ---------- FX ---------- */
@@ -951,10 +951,15 @@ static void mixer(const UiState *u)
         dr_round(x + sw - 54, y + 298, 40, 14, 3, e->solo[t] ? ACC : KEY, 1.f);
         dr_text_c(x + sw - 34, y + 302, "SOLO", 1, e->solo[t] ? BG : DIM, 1.f);
     }
+    if (u->dmenu_open) {   /* SELECT: the same tape tools as the deck */
+        menu_box("TAPE TOOLS", u->dmenu_items, u->dmenu_n, u->dmenu_row);
+        hints(G_UP G_DOWN " CHOOSE   A DO IT   SELECT CLOSE");
+        return;
+    }
     {
         static const char *K[3] = { "PAN", "HIGH", "LOW" };
         char h[160];
-        snprintf(h, sizeof(h), G_UP G_DOWN " LEVEL  Y+" G_LEFT G_RIGHT " %s  Y TAP KNOB  Y+A FX  A MUTE  X SOLO  START BOUNCE  SELECT CLEAR", K[u->mix_knob % 3]);
+        snprintf(h, sizeof(h), G_UP G_DOWN " LEVEL  Y+" G_LEFT G_RIGHT " %s  Y NEXT KNOB  Y+A FX  A MUTE  X SOLO  START BOUNCE  SELECT TOOLS", K[u->mix_knob % 3]);
         hints(h);
     }
 }
@@ -1051,7 +1056,7 @@ static void shelf(const UiState *u)
 
 static void setup(const UiState *u)
 {
-    const int show = 14, rh = 17;
+    const int show = 13, rh = 16;
     int top = u->setup_row - show / 2;
     if (top > u->setup_n - show) top = u->setup_n - show;
     if (top < 0) top = 0;
@@ -1059,6 +1064,7 @@ static void setup(const UiState *u)
     if (top > 0) dr_tri(SCR_W / 2 - 4.f, 25.f, SCR_W / 2 + 4.f, 25.f, SCR_W / 2.f, 21.f, DIM, 1.f);
     for (int i = top; i < u->setup_n && i < top + show; i++) {
         int sel = i == u->setup_row;
+        if (u->setup_gap[i] && i > top) { dr_hline(26, SCR_W - 27, y - 1, FAINT, .8f); y += 7; }
         if (sel) dr_round(14, y - 4, SCR_W - 28, rh - 1, 4, PANEL, 1.f);
         if (sel) dr_round_line(14, y - 4, SCR_W - 28, rh - 1, 4, col_scale(ACC, .7f), 1.f);
         dr_text(26, y, u->setup_name[i], 1, sel ? INK : DIM, 1.f);
@@ -1122,7 +1128,7 @@ static const GLine G_MIX[] = {
     { "Y+LEFT/RIGHT", "TURN THAT KNOB" }, { "Y+A", "THROUGH THE RACK, OR DRY" },
     { "A / X", "MUTE / SOLO" },
     { "START", "BOUNCE THE OTHERS ONTO THIS TRACK (EQ INCLUDED)" },
-    { "SELECT", "CLEAR THE TRACK (X ON THE DECK UNDOES)" }, { NULL, NULL } };
+    { "SELECT", "TAPE TOOLS, AS ON THE DECK (CLEAR IS THERE)" }, { NULL, NULL } };
 static const GLine G_SHELF[] = {
     { "A", "PUT THE TAPE IN THE DECK.  HOLD: LISTEN" },
     { "Y", "A NEW TAPE" }, { "X", "A NEW NAME (KEEP PRESSING)" },
@@ -1146,21 +1152,22 @@ static void guide(const UiState *u)
             { "", "" },
             { "LEFT/RIGHT", "CHOOSE A TRACK (1-4)" },
             { "A", "" },
-            { "B", "PLAY / STOP. AFTER A TAKE THE TAPE IS BACK AT ITS START" },
+            { "B", "PLAY / STOP. ARMED: PLAY ALONG. TAKES REWIND WHEN DONE" },
             { "X", "UNDO THE LAST THING (AGAIN TO REDO)" },
             { "START", "AT THE START, THEN AT THE END: IT LOOPS" },
             { "Y", "TAKES REPLACE, OR ADD ON TOP (FOR LAYERING)" },
             { "L1/R1", "TAP TO JUMP (START, ZERO, LOOP, END), HOLD TO WIND" },
             { "UP/DOWN", "TRACK LEVEL" },
-            { "SELECT", "TAPE TOOLS: MUTE, ZERO, COPY, CUT, PASTE" },
+            { "SELECT", "TAPE TOOLS: MUTE, ZERO, COPY, CUT, PASTE, CLEAR" },
             { "L2/R2", "BENCH, FX, WEATHER, MIXER, SHELF, SETUP" },
             { "MENU", "BACK TO THE DECK. ON THE DECK: THIS GUIDE" },
+            { "SETUP", "INPUTS ONE/TWO, CLICK + TEMPO, STOP AFTER SILENCE" },
         };
         for (size_t i = 0; i < sizeof(L) / sizeof(L[0]); i++) {
             const char *txt = L[i][1];
-            if (!strcmp(L[i][0], "A")) txt = u->rec_wait ? "ARM IT, THEN PLAY: IT RECORDS. A AGAIN: TAKE DONE" : "RECORD ON IT. A AGAIN: STOP RECORDING";
+            if (!strcmp(L[i][0], "A")) txt = u->rec_wait ? "ARM IT: YOUR FIRST NOTE STARTS THE TAKE. A OR B: TAKE DONE" : "RECORD ON IT. A AGAIN: STOP RECORDING";
             if (L[i][0][0]) { dr_text_r(132, y, L[i][0], 1, INK, 1.f); dr_text(146, y, txt, 1, DIM, 1.f); }
-            y += i < 2 ? 15 : 17;
+            y += i < 2 ? 15 : 16;
         }
     } else {
         const GLine *G = pg == 1 ? G_BENCH : pg == 2 ? G_FX : pg == 3 ? G_WX : pg == 4 ? G_MIX : G_SHELF;
