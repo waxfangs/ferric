@@ -674,10 +674,11 @@ static void deck(const UiState *u)
         hints(G_UP G_DOWN " CHOOSE   A DO IT   SELECT CLOSE");
         return;
     }
-    if (!u->rec_wait) hints("A REC   B PLAY   X UNDO   Y MODE   START LOOP   L1/R1 WIND   SELECT TOOLS   MENU HELP");
-    else if (e->rec_track >= 0) hints("A END TAKE   B STOP   X UNDO   Y MODE   START LOOP   L1/R1 WIND   SELECT TOOLS");
-    else if (armed) hints("A DISARM   B PLAY ALONG   X UNDO   Y MODE   START LOOP   L1/R1 WIND   SELECT TOOLS");
-    else hints("A ARM   B PLAY   X UNDO   Y MODE   START LOOP   L1/R1 WIND   SELECT TOOLS   MENU HELP");
+    /* the bar keeps only what you need now; MENU's guide has every button */
+    if (e->rec_track >= 0) hints("A END TAKE   B STOP   X UNDO");
+    else if (armed) hints("A DISARM   B PLAY ALONG   X UNDO   MENU HELP");
+    else if (!u->rec_wait) hints("A REC   B PLAY   X UNDO   SELECT TOOLS   MENU HELP");
+    else hints("A ARM   B PLAY   X UNDO   SELECT TOOLS   MENU HELP");
 }
 
 /* ---------- BENCH ---------- */
@@ -750,7 +751,7 @@ static void bench(const UiState *u)
     dr_text(300, ry + 4, "B PLAY/STOP", 1, DIM, 1.f);
     dr_text(300, ry + 18, "L1 ON THE DECK: ALL LOOPS", 1, DIM, 1.f);
     dr_text(300, ry + 30, "LINE UP AGAIN AT THE START", 1, DIM, 1.f);
-    hints("A BENCH  L1/R1 EDGE  " G_LEFT G_RIGHT " MOVE  " G_UP G_DOWN " SPEED  Y HALF/DOUBLE  X REV/GRAINS  START PRINT");
+    hints("A BENCH   L1/R1 EDGE   " G_LEFT G_RIGHT " MOVE   " G_UP G_DOWN " SPEED   START PRINT");
 }
 
 /* ---------- FX ---------- */
@@ -792,7 +793,7 @@ static void fxrack(const UiState *u)
     dr_text_c(SCR_W / 2, sy, s, 1, INK, 1.f);
     dr_text(12, sy + 18, "OUT", 1, DIM, 1.f);
     meter_h(36, sy + 18, SCR_W - 48, 7, u->ev.out_peak, DIM);
-    hints(G_LEFT G_RIGHT " PEDAL  A ON  " G_UP G_DOWN " KNOB  Y+" G_UP G_DOWN " KNOB 2  X FREEZE  SELECT PLACE  START TAPE OUT");
+    hints(G_LEFT G_RIGHT " PEDAL   A ON   " G_UP G_DOWN " KNOB   Y+" G_UP G_DOWN " KNOB 2   X FREEZE");
 }
 
 /* ---------- WEATHER ---------- */
@@ -879,7 +880,7 @@ static void weather(const UiState *u)
     if (u->wx_undo_n) snprintf(b, sizeof(b), "X UNDO (%d)", u->wx_undo_n); else snprintf(b, sizeof(b), "X UNDO");
     dr_text(40, ay + 30, b, 1, u->wx_undo_n ? INK : DIM, 1.f);
     dr_text(146, ay + 30, "SELECT KEEP THE DRIFT AS YOUR SETTINGS", 1, w->on ? INK : DIM, 1.f);
-    hints(G_UP G_DOWN " CHOOSE  " G_LEFT G_RIGHT " AMOUNT  A ON/OFF  Y ACCIDENT  X UNDO  SELECT KEEP  START TAPE OUT");
+    hints(G_UP G_DOWN " CHOOSE   " G_LEFT G_RIGHT " AMOUNT   A ON/OFF   Y ACCIDENT   SELECT KEEP");
 }
 
 /* ---------- MIXER ---------- */
@@ -959,7 +960,7 @@ static void mixer(const UiState *u)
     {
         static const char *K[3] = { "PAN", "HIGH", "LOW" };
         char h[160];
-        snprintf(h, sizeof(h), G_UP G_DOWN " LEVEL  Y+" G_LEFT G_RIGHT " %s  Y NEXT KNOB  Y+A FX  A MUTE  X SOLO  START BOUNCE  SELECT TOOLS", K[u->mix_knob % 3]);
+        snprintf(h, sizeof(h), G_UP G_DOWN " LEVEL   Y+" G_LEFT G_RIGHT " %s   Y NEXT KNOB   A MUTE   SELECT TOOLS", K[u->mix_knob % 3]);
         hints(h);
     }
 }
@@ -1049,7 +1050,7 @@ static void shelf(const UiState *u)
         hints(G_UP G_DOWN " CHOOSE   A DO IT   SELECT CLOSE");
         return;
     }
-    hints("A LOAD (HOLD: LISTEN)  Y NEW  X NAME  SELECT MORE  START ERASE  L1/R1 PAGE");
+    hints("A LOAD (HOLD: LISTEN)   Y NEW   X NAME   SELECT MORE");
 }
 
 /* ---------- SETUP ---------- */
@@ -1096,7 +1097,7 @@ static void setup(const UiState *u)
             hy += 12;
         }
     }
-    hints("UP/DOWN CHOOSE   LEFT/RIGHT CHANGE   A PRESS   HOLD MENU QUIT");
+    hints(G_UP G_DOWN " CHOOSE   " G_LEFT G_RIGHT " CHANGE   A PRESS");
 }
 
 static void backdrop(void);
