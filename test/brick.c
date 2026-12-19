@@ -25,6 +25,10 @@
 #include "../audio.h"
 #include "../fx.h"
 #include "../view.h"
+#include "../send.h"
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
 
 #define SR 48000
 #define CABLE 1100          /* the outside part of the round trip (adapter, converters) */
@@ -163,6 +167,69 @@ static int look_saved(void)
     return n;
 }
 static void c_look_changed(void) { check(1, "SETUP > LOOK: LEFT/RIGHT changes the look at once (see shots)"); }
+
+/* SETUP > SEND: the Wi-Fi page, asked the way an iPad would (over this computer's own loopback) */
+static int http(const char *req, char *out, size_t cap)
+{
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in a; memset(&a, 0, sizeof(a));
+    a.sin_family = AF_INET; a.sin_port = htons((uint16_t)send_port()); inet_pton(AF_INET, "127.0.0.1", &a.sin_addr);
+    struct timeval tv = { 5, 0 };
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    if (fd < 0 || connect(fd, (struct sockaddr *)&a, sizeof(a)) != 0) { if (fd >= 0) close(fd); return -1; }
+    if (send(fd, req, strlen(req), 0) < 0) { close(fd); return -1; }
+    size_t n = 0; ssize_t r;
+    while (n < cap - 1 && (r = recv(fd, out + n, cap - 1 - n, 0)) > 0) n += (size_t)r;
+    out[n] = 0;
+    close(fd);
+    return (int)n;
+}
+static const char *body_of(const char *r, size_t n, size_t *len)
+{
+    const char *b = memmem(r, n, "\r\n\r\n", 4);
+    if (!b) { *len = 0; return r; }
+    b += 4; *len = n - (size_t)(b - r);
+    return b;
+}
+static void c_send(void)
+{
+    static char page[1 << 16], req[300];
+    check(send_on() && send_port() >= 8080, "SETUP > SEND: the Wi-Fi page is up while its screen is open");
+    snprintf(req, sizeof(req), "GET /%s/ HTTP/1.1\r\nHost: x\r\n\r\n", send_code());
+    int n = http(req, page, sizeof(page));
+    check(n > 0 && strstr(page, "200 OK") && strstr(page, "FERRIC") && strstr(page, "track 1.wav"), "the page lists the tape's tracks");
+    /* the first download link: the newest mixdown */
+    char *l = strstr(page, "download href='/"), name[200] = "", dl[400] = "";
+    if (l) { l += 16; char *e = strchr(l, '\''); if (e && e - l < (long)sizeof(dl)) { memcpy(dl, l, (size_t)(e - l)); dl[e - l] = 0; } }
+    const char *tail = strrchr(dl, '/');
+    for (int i = 0, k = 0; tail && tail[1 + i] && k < 199; i++) {
+        if (tail[1 + i] == '%' && tail[2 + i] && tail[3 + i]) { char h[3] = { tail[2 + i], tail[3 + i], 0 }; name[k++] = (char)strtol(h, NULL, 16); i += 2; }
+        else name[k++] = tail[1 + i];
+        name[k] = 0;
+    }
+    char path[300]; snprintf(path, sizeof(path), "mixdowns/%s", name);
+    long want = fsize(path);
+    snprintf(req, sizeof(req), "GET /%s HTTP/1.1\r\nHost: x\r\n\r\n", dl);
+    static char file[1 << 22];
+    n = want > 0 && want < (long)sizeof(file) - 4096 ? http(req, file, sizeof(file)) : -1;
+    size_t bl = 0; const char *b = n > 0 ? body_of(file, (size_t)n, &bl) : file;
+    FILE *f = fopen(path, "rb"); static char disk[1 << 22]; size_t dn = f ? fread(disk, 1, sizeof(disk), f) : 0; if (f) fclose(f);
+    check(n > 0 && bl == (size_t)want && dn == bl && memcmp(b, disk, bl) == 0 && strstr(file, "attachment"), "a mixdown downloads whole and byte for byte");
+    snprintf(req, sizeof(req), "GET /%s HTTP/1.1\r\nHost: x\r\nRange: bytes=0-99\r\n\r\n", dl);
+    n = http(req, file, sizeof(file));
+    b = n > 0 ? body_of(file, (size_t)n, &bl) : file;
+    check(n > 0 && strstr(file, "206 Partial") && bl == 100, "and in pieces, so a phone can play it or carry on");
+    n = http("GET /zzzzz/ HTTP/1.1\r\nHost: x\r\n\r\n", file, sizeof(file));
+    check(n > 0 && strstr(file, "404"), "the wrong code gets nothing");
+    snprintf(req, sizeof(req), "POST /%s/ HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\n\r\n", send_code());
+    n = http(req, file, sizeof(file));
+    check(n > 0 && strstr(file, "405"), "and it only ever sends: nothing can be written from the page");
+}
+static void c_send_closed(void)
+{
+    static char r[256];
+    check(!send_on() && http("GET / HTTP/1.1\r\n\r\n", r, sizeof(r)) < 0, "B closes the Wi-Fi screen and the page goes away");
+}
 
 /* run 1 */
 static void c_guide(void) { check(1, "the guide is up on the first run (see shot)"); }
@@ -537,9 +604,15 @@ static const Step RUN1[] = {
     { 85.4, K_SHOT, 0, 0, "24-shelf-menu", NULL },
     { 85.6, K_TAP, L_SELECT, 0, NULL, NULL },
     { 85.8, K_TABS, 1, 0, NULL, NULL },                  /* SETUP */
-    { 85.95, K_TAP, L_DOWN, 0, NULL, NULL }, { 86.05, K_TAP, L_DOWN, 0, NULL, NULL },
-    { 86.15, K_TAP, L_DOWN, 0, NULL, NULL },             /* POCKET MODE (past OUTPUT and LEVEL) */
-    { 86.3, K_TAP, L_A, 0, NULL, NULL },
+    { 85.86, K_TAP, L_DOWN, 0, NULL, NULL },             /* SEND OVER WI-FI (just past BRING IN A WAV) */
+    { 85.92, K_TAP, L_A, 0, NULL, NULL },
+    { 86.0, K_CHECK, 0, 0, NULL, c_send },
+    { 86.02, K_SHOT, 0, 0, "33-send", NULL },
+    { 86.05, K_TAP, L_B, 0, NULL, NULL },                /* B closes it */
+    { 86.12, K_CHECK, 0, 0, NULL, c_send_closed },
+    { 86.15, K_TAP, L_DOWN, 0, NULL, NULL }, { 86.25, K_TAP, L_DOWN, 0, NULL, NULL },
+    { 86.35, K_TAP, L_DOWN, 0, NULL, NULL },             /* POCKET MODE (past OUTPUT and LEVEL) */
+    { 86.55, K_TAP, L_A, 0, NULL, NULL },
     { 86.9, K_SHOT, 0, 0, "25-pocket", NULL },
     { 87.0, K_TAP, L_B, 0, NULL, NULL },
     { 87.3, K_CHECK, 0, 0, NULL, c_pocket },

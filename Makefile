@@ -8,7 +8,7 @@ CFLAGS += -mcpu=cortex-a53
 endif
 
 CORE = engine.c fx.c store.c log.c weather.c
-SRC  = main.c audio.c view.c draw.c battery.c platform.c $(CORE)
+SRC  = main.c audio.c view.c draw.c battery.c platform.c send.c qr.c $(CORE)
 HDR  = $(wildcard *.h)
 
 ferric: $(SRC) $(HDR)
@@ -22,7 +22,7 @@ trimui: ferric
 
 # PC-only: a whole session through the real code (no SDL needed): timing, loops, undo, saving, screens
 sim: test/sim.c $(CORE) view.c draw.c $(HDR)
-> $(CC) $(CFLAGS) -o sim test/sim.c $(CORE) view.c draw.c -lm -lpthread && ./sim shots
+> $(CC) $(CFLAGS) -o sim test/sim.c $(CORE) view.c draw.c qr.c -lm -lpthread && ./sim shots
 
 # PC-only: the real app, buttons and all, on a pretend Brick (no SDL needed).
 # A scripted first session (guide, measuring, recording, looping, bounce, shelf),

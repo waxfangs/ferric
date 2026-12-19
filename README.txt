@@ -132,6 +132,13 @@ TEMPO         the click's speed, 40-240 BPM.
 BRING IN A WAV  16-bit WAVs from bring-in/ (and your mixdowns and taped output):
               Left/Right chooses, A lays it on the track chosen on the DECK from
               where the tape is. X on the DECK undoes it.
+SEND OVER WI-FI  A: a code to scan with your iPad or phone's camera (same Wi-Fi;
+              a phone's hotspot works anywhere). The page lists your mixdowns and
+              taped output, and each tape's tracks as WAVs: tap Download and it
+              lands in the Files app. It only exists while that screen is open,
+              only sends, and nothing goes out to the internet. B closes it, Y
+              looks through the card again. (Mix a tape down first for one stereo
+              file: SHELF, SELECT.)
 POCKET MODE   A: the screen goes dark and the buttons lock; everything keeps
               running. Hold L1 + R1 together to wake it.
 LOOK          how FERRIC looks: PORTA ONE (charcoal), PORTASTUDIO (cream),

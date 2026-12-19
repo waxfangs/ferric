@@ -66,6 +66,13 @@ typedef struct {
     double zero_pos;                    /* the counter's zero, -1: none */
     int dmenu_open, dmenu_row, dmenu_n; /* the deck's TAPE TOOLS */
     const char *dmenu_items[8];
+    /* SETUP > SEND: the Wi-Fi page */
+    int send_open;
+    const char *send_url;               /* "" while there's no Wi-Fi */
+    const char *send_msg;               /* why it isn't on, if it isn't */
+    int send_files, send_seen, send_going, send_sent;
+    char send_name[96]; float send_part;    /* a download in progress */
+    char send_last[96];
 } UiState;
 
 #define NLOOKS 4

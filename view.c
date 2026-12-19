@@ -3,6 +3,7 @@
 #include <string.h>
 #include <math.h>
 #include "view.h"
+#include "qr.h"
 #include "draw.h"
 
 #define TAU_F 6.2831853f
@@ -1056,6 +1057,61 @@ static void shelf(const UiState *u)
     hints("A LOAD (HOLD: LISTEN)   Y NEW   X NAME   SELECT MORE");
 }
 
+/* ---------- SEND (the Wi-Fi page) ---------- */
+
+static void backdrop(void);
+
+static void send_screen(const UiState *u)
+{
+    backdrop();
+    dr_text_c(SCR_W / 2, 18, "SEND OVER WI-FI", 2, ACC, 1.f);
+    const int qx = 22, qy = 46, ms = 5;
+    static uint8_t qr[QR_N][QR_N];
+    static char qr_of[64];
+    int have = u->send_url && u->send_url[0];
+    if (have && strcmp(u->send_url, qr_of)) {
+        if (!qr_make(u->send_url, qr)) memset(qr, 0, sizeof(qr));
+        snprintf(qr_of, sizeof(qr_of), "%s", u->send_url);
+    }
+    int tx = qx + (QR_N + 8) * ms + 22;
+    if (have) {
+        dr_blend(qx, qy, (QR_N + 8) * ms, (QR_N + 8) * ms, cc(.96f, .95f, .91f), 1.f);   /* pale, so a camera can read it */
+        for (int y = 0; y < QR_N; y++)
+            for (int x = 0; x < QR_N; x++)
+                if (qr[y][x]) dr_blend(qx + (x + 4) * ms, qy + (y + 4) * ms, ms, ms, cc(.04f, .04f, .04f), 1.f);
+        dr_text(tx, qy + 2, "1 JOIN THE SAME WI-FI AS", 1, INK, 1.f);
+        dr_text(tx, qy + 14, "  YOUR IPAD OR PHONE", 1, INK, 1.f);
+        dr_text(tx, qy + 34, "2 POINT ITS CAMERA AT THE", 1, INK, 1.f);
+        dr_text(tx, qy + 46, "  SQUARE CODE", 1, INK, 1.f);
+        dr_text(tx, qy + 66, "3 TAP DOWNLOAD ON WHAT", 1, INK, 1.f);
+        dr_text(tx, qy + 78, "  YOU WANT", 1, INK, 1.f);
+        dr_text(tx, qy + 106, "OR TYPE THIS ADDRESS:", 1, DIM, 1.f);
+        dr_text(tx, qy + 120, u->send_url, 1, ACC, 1.f);
+    } else {
+        dr_text(qx, qy + 20, u->send_msg && u->send_msg[0] ? u->send_msg : "NO WI-FI RIGHT NOW", 1, INK, 1.f);
+        dr_text(qx, qy + 44, "TURN WI-FI ON IN THE BRICK'S OWN SETTINGS,", 1, DIM, 1.f);
+        dr_text(qx, qy + 56, "THEN COME BACK HERE. THE CODE APPEARS AS SOON AS", 1, DIM, 1.f);
+        dr_text(qx, qy + 68, "THERE IS A CONNECTION.", 1, DIM, 1.f);
+    }
+    int y = 262;
+    char b[160];
+    snprintf(b, sizeof(b), "%d FILE%s ON OFFER: MIXDOWNS, TAPED OUTPUT AND EACH TAPE'S TRACKS", u->send_files, u->send_files == 1 ? "" : "S");
+    dr_text(22, y, b, 1, DIM, 1.f);
+    if (u->send_going > 0) {
+        snprintf(b, sizeof(b), "SENDING %.40s", u->send_name);
+        dr_text(22, y + 16, b, 1, INK, 1.f);
+        dr_round(22, y + 32, SCR_W - 44, 8, 3, DEEP, 1.f);
+        dr_round(22, y + 32, (int)((SCR_W - 44) * (u->send_part < 0.f ? 0.f : u->send_part > 1.f ? 1.f : u->send_part)) + 3, 8, 3, ACC, 1.f);
+    } else if (u->send_sent > 0) {
+        snprintf(b, sizeof(b), "SENT %d: %.40s", u->send_sent, u->send_last);
+        dr_text(22, y + 16, b, 1, INK, 1.f);
+    } else if (u->send_seen) dr_text(22, y + 16, "SOMEONE HAS OPENED THE PAGE", 1, INK, 1.f);
+    else if (have) dr_text(22, y + 16, "WAITING FOR YOUR IPAD OR PHONE...", 1, DIM, 0.6f + 0.4f * sinf((float)u->t * 3.f));
+    dr_text(22, y + 52, "ONLY ON YOUR OWN WI-FI, ONLY WHILE THIS SCREEN IS OPEN.", 1, FAINT, 1.f);
+    dr_text(22, y + 64, "NOTHING GOES OUT TO THE INTERNET, AND THE FILES CAN'T BE CHANGED FROM THE PAGE.", 1, FAINT, 1.f);
+    hints("B CLOSE   Y LOOK AGAIN");
+}
+
 /* ---------- SETUP ---------- */
 
 static void setup(const UiState *u)
@@ -1227,7 +1283,8 @@ void view_draw(uint32_t *fb, const UiState *u)
     case TAB_SETUP: setup(u); break;
     }
     top_bar(u);
-    if (u->guide_open) guide(u);
+    if (u->send_open) send_screen(u);
+    else if (u->guide_open) guide(u);
     else toast(u);
     backdrop_end();
 }
