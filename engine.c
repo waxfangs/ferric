@@ -95,6 +95,7 @@ static float cal_noise, cal_ms;
 /* the bench */
 static BenchSet bench[NTRK];
 static double bph[NTRK];            /* each benched track's place round its own loop */
+static double bratio[NTRK];         /* the speed each bench loop is really running at: it glides to the set speed like a tape motor */
 static BenchSet r_bench[NTRK];      /* copies for rendering a mixdown */
 static double r_bph[NTRK];
 static int u_has_bench;
@@ -428,7 +429,8 @@ void engine_process(float *l, float *r, int n)
             for (int t = 0; t < NTRK; t++) {
                 float v;
                 if (bench[t].on) {
-                    double st = bench_ratio_bent(&bench[t], bend[t]) * ts;
+                    bratio[t] += (bench_ratio_bent(&bench[t], bend[t]) - bratio[t]) * (1.0 / (0.08 * RATE));
+                    double st = bratio[t] * ts;
                     v = bench_read(T[t], CAP, &bench[t], bph[t], xf, NULL);
                     bph[t] = bench_step(bph[t], st, &bench[t]);
                 } else v = rd(t, pos, xf);
@@ -630,6 +632,7 @@ void engine_locate(double p)
     if (p > (double)(CAP - 2)) p = (double)(CAP - 2);
     pos = p;
     if (p == 0) for (int t = 0; t < NTRK; t++) bph[t] = 0;   /* back to the start: every loop lines up again */
+    for (int t = 0; t < NTRK; t++) bratio[t] = bench_ratio(&bench[t]);   /* a jump: no glide */
     unlock();
 }
 
@@ -1099,9 +1102,17 @@ void engine_bench_set(int t, const BenchSet *b)
         if (rec_trk == t) end_take();
         double ph = pos - (double)s.in;
         bph[t] = ph >= 0 && ph < (double)L ? ph : 0;
+        bratio[t] = 1.0;   /* it was playing at normal speed: glide from there */
+    } else if (s.on && bench[t].on && s.rev != bench[t].rev && s.in == bench[t].in && s.out == bench[t].out) {
+        /* turn the tape round where it is, not at the other end of the loop */
+        double u = fmod(bph[t] + (double)bench[t].shift, (double)L);
+        if (u < 0) u += (double)L;
+        double nb = fmod((double)L - u - (double)s.shift, (double)L);
+        bph[t] = nb < 0 ? nb + (double)L : nb;
     }
     if (bph[t] >= (double)L) bph[t] = fmod(bph[t], (double)L);
     bench[t] = s;
+    if (!playing) bratio[t] = bench_ratio(&s);   /* stopped: it starts at its speed, clean */
     meta_dirty = 1;
     unlock();
 }

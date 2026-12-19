@@ -54,7 +54,6 @@ static double zero_pos = -1;                 /* the counter's zero point, -1: no
 static long cal_frames = 0, cal_cushion = 0, trim = 0;   /* the measured round trip, and a nudge */
 static char out_key[96] = "";
 static int seen_guide;
-static int bench_handle;
 static int guide_open;
 static int cal_guard;          /* after measuring: the input stays silent until the cable is out */
 static int dirty;
@@ -703,8 +702,6 @@ static void jump(int dir)
     engine_locate(best);
 }
 
-static const char *HANDLES[3] = { "START", "END", "SPEED" };
-
 /* a track, or the pair it records with when INPUTS is TWO */
 static const char *trk_name(int t)
 {
@@ -745,7 +742,7 @@ static void dmenu_do(int m)
         if (v.loop_stage != 2) { say("SET A LOOP FIRST (START, THEN START AGAIN): IT MARKS WHAT TO %s", m == D_COPY ? "COPY" : "CUT"); break; }
         if (!v.used[sel]) { say("TRACK %d IS EMPTY", sel + 1); break; }
         long n = m == D_COPY ? engine_copy(sel, v.loop_in, v.loop_out) : engine_cut(sel, v.loop_in, v.loop_out);
-        if (n == -2) say("TRACK %d IS ON THE BENCH: TAKE IT OFF FIRST", sel + 1);
+        if (n == -2) say("TRACK %d IS CHANGED ON THE BENCH: Y THERE MAKES IT NORMAL", sel + 1);
         else if (n <= 0) say("NOTHING THERE TO %s", m == D_COPY ? "COPY" : "CUT");
         else if (m == D_COPY) say("COPIED %.1f S OF TRACK %d: PASTE IT ANYWHERE, ON ANY TAPE", n / r, sel + 1);
         else say("CUT %.1f S FROM TRACK %d (X UNDOES)", n / r, sel + 1);
@@ -754,7 +751,7 @@ static void dmenu_do(int m)
     case D_PASTE: {
         if (!v.clip_len) { say("NOTHING COPIED YET: COPY OR CUT A LOOP FIRST"); break; }
         long n = engine_paste(sel, (long)v.pos);
-        if (n == -2) say("TRACK %d IS ON THE BENCH: TAKE IT OFF FIRST", sel + 1);
+        if (n == -2) say("TRACK %d IS CHANGED ON THE BENCH: Y THERE MAKES IT NORMAL", sel + 1);
         else if (n > 0) say("PASTED %.1f S %sTRACK %d (X UNDOES)", n / r, rec_mode == MODE_ADD ? "ON TOP OF " : "ONTO ", sel + 1);
         nlog("paste %ld on track %d", n, sel + 1);
     } break;
@@ -768,20 +765,44 @@ static void dmenu_do(int m)
 }
 
 
-/* a track onto the bench: the deck loop if there is one, otherwise 2 s around the tape */
-static void bench_toggle(const EngineView *v)
+/* a track onto the bench: the whole track, or the deck loop if there is one */
+static int bench_ready(void)
 {
     BenchSet b; engine_bench_get(sel, &b);
-    if (b.on) { b.on = 0; engine_bench_set(sel, &b); say("TRACK %d PLAYS THE TAPE AGAIN (A: BACK ON THE BENCH)", sel + 1); return; }
-    if (!v->used[sel]) { say("RECORD SOMETHING ON TRACK %d FIRST", sel + 1); return; }
-    if (b.out - b.in <= acfg.rate / 20) {
-        if (v->loop_stage == 2) { b.in = v->loop_in; b.out = v->loop_out; }
-        else { b.in = (long)v->pos - acfg.rate; if (b.in < 0) b.in = 0; b.out = b.in + 2L * acfg.rate; }
-        b.shift = 0; b.semi = 0; b.rev = 0;
-    }
-    b.on = 1;
+    if (b.on) return 1;
+    EngineView v; engine_view(&v);
+    if (!v.used[sel]) { say("TRACK %d IS EMPTY: RECORD SOMETHING ON THE DECK FIRST", sel + 1); return 0; }
+    if (v.loop_stage == 2) { b.in = v.loop_in; b.out = v.loop_out; }
+    else { b.in = 0; b.out = v.len; }
+    b.shift = 0; b.semi = 0; b.rev = 0; b.on = 1;
     engine_bench_set(sel, &b);
-    say("TRACK %d IS ON THE BENCH", sel + 1);
+    engine_bench_get(sel, &b);
+    return b.on;
+}
+
+static const char *speed_name(float semi)
+{
+    static char s[32];
+    snprintf(s, sizeof(s), "X%.2f", powf(2.f, semi / 12.f));
+    return s;
+}
+
+/* Left/Right: slower, faster. Soft stops at half, normal and double speed */
+static double bench_stop_until;
+static void bench_move(int dir, double held_for)
+{
+    double now = clock_now();
+    if (held_for > 0.0 && now < bench_stop_until) return;   /* resting on a stop: let go and press again to pass it */
+    if (!bench_ready()) return;
+    BenchSet b; engine_bench_get(sel, &b);
+    float old = b.semi, nw = old + dir * (held_for < 1.0 ? 0.25f : 1.f);
+    static const float STOPS[3] = { -12.f, 0.f, 12.f };
+    for (int k = 0; k < 3; k++)
+        if ((old < STOPS[k] && nw >= STOPS[k]) || (old > STOPS[k] && nw <= STOPS[k])) { nw = STOPS[k]; bench_stop_until = now + 0.6; }
+    b.semi = nw < -24.f ? -24.f : nw > 24.f ? 24.f : nw;
+    engine_bench_set(sel, &b);
+    engine_bench_get(sel, &b);
+    say("TRACK %d %s %s", sel + 1, speed_name(b.semi), b.rev ? "BACKWARDS" : "");
 }
 
 static void choose_track(int dir)
@@ -789,38 +810,9 @@ static void choose_track(int dir)
     EngineView v; engine_view(&v);
     sel = (sel + (dir > 0 ? 1 : NTRK - 1)) % NTRK; mark();
     if (v.armed >= 0) {   /* the arm goes with the chosen track */
-        if (v.bench_on[sel] || (pair_in && v.bench_on[sel ^ 1])) { engine_arm(-1); say("TRACK %d IS ON THE BENCH: NOT ARMED", sel + 1); }
+        if (v.bench_on[sel] || (pair_in && v.bench_on[sel ^ 1])) { engine_arm(-1); say("TRACK %d IS CHANGED ON THE BENCH: NOT ARMED", sel + 1); }
         else { engine_arm(sel); say("%s ARMED", trk_name(sel)); }
     }
-}
-
-/* the bench's edits put the track on the bench first, so there's no "A first" */
-static int bench_ready(void)
-{
-    BenchSet s; engine_bench_get(sel, &s);
-    if (s.on) return 1;
-    EngineView v; engine_view(&v);
-    bench_toggle(&v);
-    engine_bench_get(sel, &s);
-    return s.on;
-}
-
-static void bench_move(int dir, double held_for)
-{
-    if (!bench_ready()) return;
-    BenchSet b; engine_bench_get(sel, &b);
-    if (bench_handle == 2) {   /* varispeed: pitch moves with speed, like real tape */
-        b.semi += dir * (held_for < 1.0 ? 0.25f : 1.f);
-        b.semi = b.semi < -24.f ? -24.f : b.semi > 24.f ? 24.f : b.semi;
-        engine_bench_set(sel, &b);
-        engine_bench_get(sel, &b);
-        say("SPEED X%.2f (%+.2f SEMITONES)", powf(2.f, b.semi / 12.f), b.semi);
-        return;
-    }
-    long step = (long)(acfg.rate * (held_for < 1.0 ? 0.01 : held_for < 2.0 ? 0.05 : 0.2)) * dir;
-    if (bench_handle == 0) b.in += step;
-    else if (bench_handle == 1) b.out += step;
-    engine_bench_set(sel, &b);
 }
 
 static void repeatable(int b)
@@ -858,7 +850,7 @@ static void tab_press(int b, double now)
                 nlog("take done on track %d at %.2f s", sel + 1, v.pos / acfg.rate);
                 break;
             }
-            if (v.bench_on[sel] || (pair_in && v.bench_on[sel ^ 1])) { say("TRACK %d IS ON THE BENCH: PRINT IT OR TAKE IT OFF THERE", (v.bench_on[sel] ? sel : sel ^ 1) + 1); break; }
+            if (v.bench_on[sel] || (pair_in && v.bench_on[sel ^ 1])) { say("TRACK %d IS CHANGED ON THE BENCH: Y THERE MAKES IT NORMAL", (v.bench_on[sel] ? sel : sel ^ 1) + 1); break; }
             if (rec_wait && as.in_ok && v.rec_track < 0) {
                 if (v.armed == sel) { engine_arm(-1); say("%s NOT ARMED", trk_name(sel)); }
                 else { engine_arm(sel); say("%s ARMED: YOUR FIRST NOTE STARTS THE TAKE", trk_name(sel)); }
@@ -893,30 +885,22 @@ static void tab_press(int b, double now)
     case TAB_BENCH: {
         BenchSet s; engine_bench_get(sel, &s);
         switch (b) {
-        case B_A: bench_toggle(&v); break;
         case B_UP: case B_DOWN: choose_track(b == B_DOWN ? 1 : -1); break;
-        case B_L1: case B_R1: bench_handle = (bench_handle + (b == B_R1 ? 1 : 2)) % 3; say("LEFT/RIGHT MOVES THE %s", HANDLES[bench_handle]); break;
-        case B_LEFT: case B_RIGHT: repeatable(b); break;
-        case B_Y:
-            if (!bench_ready()) break;
-            engine_bench_get(sel, &s);
-            s.semi = s.semi == 0.f ? -12.f : s.semi == -12.f ? 12.f : 0.f;
-            engine_bench_set(sel, &s);
-            say("SPEED X%s", s.semi == -12.f ? "1/2" : s.semi == 12.f ? "2" : "1");
-            break;
-        case B_X:
+        case B_LEFT: case B_RIGHT: bench_stop_until = 0; bench_move(b == B_RIGHT ? 1 : -1, 0.0); break;
+        case B_A:   /* turn the tape round */
             if (!bench_ready()) break;
             engine_bench_get(sel, &s);
             s.rev = s.rev ? 0 : 1; engine_bench_set(sel, &s);
-            say(s.rev ? "BACKWARDS" : "FORWARDS");
+            say("TRACK %d %s", sel + 1, s.rev ? "BACKWARDS" : "FORWARDS");
+            break;
+        case B_Y:   /* back to plain tape */
+            if (!s.on) { say("TRACK %d IS ALREADY NORMAL", sel + 1); break; }
+            memset(&s, 0, sizeof(s)); engine_bench_set(sel, &s);
+            say("TRACK %d BACK TO NORMAL", sel + 1);
             break;
         case B_START:
-            if (!s.on) { say("NOTHING ON THE BENCH TO PRINT"); break; }
-            ask(C_PRINT, B_START, v.loop_stage == 2 ? "PRINT TRACK %d INTO THE DECK LOOP? START AGAIN" : "PRINT TRACK %d ALONG THE TAPE? START AGAIN", sel + 1);
-            break;
-        case B_SELECT:
-            memset(&s, 0, sizeof(s)); engine_bench_set(sel, &s);
-            say("TRACK %d: BENCH CLEARED, PLAIN TAPE", sel + 1);
+            if (!s.on) { say("TRACK %d IS NORMAL: NOTHING TO PRINT", sel + 1); break; }
+            ask(C_PRINT, B_START, v.loop_stage == 2 ? "PRINT TRACK %d INTO THE DECK LOOP? START AGAIN" : "PRINT TRACK %d ONTO THE TAPE? START AGAIN", sel + 1);
             break;
         default: break;
         }
@@ -969,7 +953,7 @@ static void tab_press(int b, double now)
                 long got = store_import(wavs[wav_sel], sel, (long)v2.pos);
                 if (got > 0) say("ON TRACK %d: %.1f S (X ON THE DECK UNDOES)", sel + 1, (double)got / acfg.rate);
                 else if (got == -1) say("CAN'T READ THAT KIND OF FILE: WAV OR AIFF ONLY");
-                else if (got == -2) say("TRACK %d IS ON THE BENCH: TAKE IT OFF FIRST", sel + 1);
+                else if (got == -2) say("TRACK %d IS CHANGED ON THE BENCH: Y THERE MAKES IT NORMAL", sel + 1);
                 else say("CAN'T READ THAT WAV");
                 nlog("brought in %s onto track %d: %ld", wavs[wav_sel], sel + 1, got);
             }
@@ -1477,7 +1461,6 @@ int main(int argc, char **argv)
         u.setup_help = SETUP_HELP[setup_row];
         u.confirm = confirm_what ? confirm_text : NULL;
         for (int k = 0; k < NTRK; k++) engine_bench_get(k, &u.bench[k]);
-        u.bench_handle = bench_handle;
         float ta = (float)(3.0 - (now - toast_t));
         u.toast = toast; u.toast_a = ta > 1.f ? 1.f : ta < 0.f ? 0.f : ta;
         static double next_bat; static int bat = -1, chg;

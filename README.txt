@@ -63,24 +63,21 @@ Right stick   scrub the tape on any screen: a nudge creeps along, all the way
               winds. Let go and it carries on as it was (playing or stopped).
 Under the meters, the click's tempo shows while the click is on.
 
-BENCH  (tape-loop edits)
+BENCH  (slow it down, turn it round)
+All four tracks, each a little loop of tape. A changed track loops the whole
+track (or the deck loop, if one is on) at its own speed while the tape rolls.
 Up / Down     choose a track, as on the DECK
-A             on / off the bench: on, it loops on its own (the deck loop, or 2 s
-              around the tape). Off: back to plain tape, settings kept.
-              Any edit below puts the track on the bench by itself.
-L1 / R1       choose what Left/Right moves: START edge, END edge, or SPEED
-Left / Right  move it (hold to go faster). SPEED is varispeed: pitch moves with
-              speed, like real tape.
-Y             1/2 speed, double speed, normal
-X             forwards / backwards
+Left / Right  slower / faster (hold to go further). Pitch moves with speed, like
+              real tape, and it glides there like a tape motor. It rests at
+              x0.5, x1 and x2: press again to go past.
+A             reverse the tape, right where it is
+Y             back to normal
 START         print it onto the track (press twice): along the whole tape, or
               into the deck loop if one is on. X on the DECK undoes it.
-SELECT        clear the bench for this track
-Left stick    up / down bends the loop's speed and pitch, up to 3 semitones,
-              like pressing on the reel. Let go and it springs back.
-Benched tracks loop at their own lengths and speeds while the tape rolls, so
-they drift against each other. L1 on the DECK (back to the start) lines them
-all up again. A track on the bench can't be recorded on: print it or take it off.
+Left stick    up / down bends the speed and pitch, up to 3 semitones, like
+              pressing on the reel. Let go and it springs back.
+L1 on the DECK (back to the start) lines the loops up again. A changed track
+can't be recorded on: print it, or Y makes it normal.
 
 SHELF
 D-pad         browse your tapes       L1 / R1   a page at a time

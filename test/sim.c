@@ -291,6 +291,7 @@ static void bench_and_rack(void)
     printf("  440 Hz at half speed plays at %.1f Hz\n", hz);
     check(fabs(hz - 220) < 3, "half speed is an octave down");
     b.semi = 12.f; engine_bench_set(0, &b);
+    run_cap(SR / 2, NULL);   /* changed while rolling, it glides there like a tape motor */
     run_cap(SR / 2, capbuf);
     hz = zc_hz(capbuf + SR / 10, SR * 3 / 10);
     check(fabs(hz - 880) < 6, "double speed is an octave up");
@@ -308,6 +309,14 @@ static void bench_and_rack(void)
     for (long i = 10; i < SR - SR / 50; i++) { double d = capbuf[i] / 0.8 - t1[r.out - i] / 32768.0; if (fabs(d) > err) err = fabs(d); }
     printf("  reversed vs the sweep read backwards: worst difference %.5f\n", err);
     check(err < 0.002, "reverse plays the loop backwards");
+
+    /* flipping while it runs turns the tape round where it is */
+    {
+        engine_view(&v); double before = v.bench_src[1];
+        r.rev = 0; engine_bench_set(1, &r);
+        engine_view(&v);
+        check(fabs(v.bench_src[1] - before) < 2.0, "reverse turns round where the tape is, no jump");
+    }
 
     /* shift: the loop starts further in, the splice stays put */
     r.rev = 0; r.shift = SR / 2; engine_bench_set(1, &r);
@@ -604,7 +613,6 @@ int main(int argc, char **argv)
         engine_bench_set(2, &b1); engine_bench_set(0, &b2);
         run(1.3);
         for (int k = 0; k < NTRK; k++) engine_bench_get(k, &u.bench[k]);
-        u.bench_handle = 2;
         u.tab = TAB_BENCH; shot(shots, "6-bench", &u, fb);
     }
     /* a fuller shelf */

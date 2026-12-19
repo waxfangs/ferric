@@ -337,14 +337,14 @@ static void c_bench1(void)
     EngineView v; engine_view(&v);
     BenchSet b; engine_bench_get(0, &b);
     printf("    track 1 loop %.2f s at x%.2f\n", (double)(b.out - b.in) / SR, pow(2.0, b.semi / 12.0));
-    check(v.bench_on[0] && b.semi == -12.f && b.out - b.in > 2L * SR + SR / 10, "BENCH: A, Y, R1 and RIGHT: track 1 loops at half speed, longer");
+    check(v.bench_on[0] && b.semi < -1.f && b.in == 0 && b.out == v.len, "BENCH: LEFT held: track 1 slows down, looping the whole track");
 }
 static float ph_seen[2][2];
 static void c_drift(void)
 {
     EngineView v; engine_view(&v);
     BenchSet b; engine_bench_get(1, &b);
-    check(v.bench_on[1] && b.rev, "DOWN on the bench picks track 2; X alone benches it, backwards");
+    check(v.bench_on[1] && b.rev, "DOWN on the bench picks track 2; A turns it backwards");
     check(v.playing && rms_track(0, 0, 1) >= 0 && v.out_peak > 0.01f, "both loops play while the tape rolls");
     ph_seen[0][0] = v.bench_phase[0]; ph_seen[0][1] = v.bench_phase[1];
 }
@@ -625,17 +625,14 @@ static const Step RUN1[] = {
     { 49.0, K_CHECK, 0, 0, NULL, c_mixdown },
     { 49.2, K_SHOT, 0, 0, "11-shelf-mixdown", NULL },
     { 49.5, K_TABS, 2, 0, NULL, NULL },                  /* back to the deck */
-    /* the bench: track 1 at half speed, its loop made longer; track 2 backwards; they drift */
+    /* the bench: track 1 slowed down; track 2 backwards; they drift */
     { 49.7, K_TAP, L_UP, 0, NULL, NULL }, { 49.9, K_TAP, L_UP, 0, NULL, NULL },   /* track 1 */
     { 50.1, K_TAP, L_L1, 0, NULL, NULL },                /* to the start of the tape */
     { 50.3, K_TABS, 1, 0, NULL, NULL },                  /* BENCH */
-    { 50.6, K_TAP, L_A, 0, NULL, NULL },                 /* on the bench */
-    { 50.8, K_TAP, L_Y, 0, NULL, NULL },                 /* half speed */
-    { 51.0, K_TAP, L_R1, 0, NULL, NULL },                /* the END edge */
-    { 51.2, K_HOLD, L_RIGHT, 1.2, NULL, NULL },          /* longer */
+    { 51.2, K_HOLD, L_LEFT, 1.2, NULL, NULL },           /* slower */
     { 52.6, K_CHECK, 0, 0, NULL, c_bench1 },
     { 53.0, K_TAP, L_DOWN, 0, NULL, NULL },             /* track 2, still on the bench screen */
-    { 53.7, K_TAP, L_X, 0, NULL, NULL },                 /* backwards: X alone puts it on the bench */
+    { 53.7, K_TAP, L_A, 0, NULL, NULL },                 /* backwards */
     { 53.9, K_TAP, L_B, 0, NULL, NULL },                 /* play */
     { 57.0, K_SHOT, 0, 0, "16-bench-drifting", NULL },
     { 57.1, K_CHECK, 0, 0, NULL, c_drift },
@@ -779,7 +776,7 @@ static void c_plays(void)
 static void c_bench_back(void)
 {
     BenchSet a, b; engine_bench_get(0, &a); engine_bench_get(1, &b);
-    check(a.on && a.semi == -12.f && b.on && b.rev, "the bench came back with the tape (track 1 at half speed, track 2 backwards)");
+    check(a.on && a.semi < -1.f && b.on && b.rev, "the bench came back with the tape (track 1 slowed, track 2 backwards)");
 }
 static const Step RUN2[] = {
     { 0.8, K_SHOT, 0, 0, "12-second-run", NULL },

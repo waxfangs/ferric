@@ -30,7 +30,6 @@ typedef struct {
     const char *setup_help;
     /* the bench */
     BenchSet bench[NTRK];
-    int bench_handle;           /* 0 START edge, 1 END edge, 2 SPLICE (where it starts) */
     /* asking before something big */
     const char *confirm;
     const char *toast; float toast_a;

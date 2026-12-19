@@ -680,7 +680,7 @@ static void deck(const UiState *u)
             dr_text(46, y + 9, e->armed == t ? "L" : "R", TXT_M, RED, .8f);
         if (e->mute[t]) dr_text(34, y + 24, "M", TXT_M, RED, 1.f);
         if (e->solo[t]) dr_text(44, y + 24, "S", TXT_M, ACC, 1.f);
-        if (e->bench_on[t]) dr_text_r(lx + lw - 4, y + 4, "ON THE BENCH", TXT_M, TRK[t], .9f);
+        if (e->bench_on[t]) { char bt[32]; snprintf(bt, sizeof(bt), "X%.2f%s", powf(2.f, u->bench[t].semi / 12.f), u->bench[t].rev ? " BACKWARDS" : ""); dr_text_r(lx + lw - 4, y + 4, bt, TXT_M, TRK[t], .9f); }
         /* fader and meter */
         dr_blend(57, y + 6, 2, lh - 12, DEEP, 1.f);
         int fh = (int)(clampf(e->vol[t] / 1.25f, 0, 1) * (lh - 12));
@@ -722,78 +722,51 @@ static void deck(const UiState *u)
 static void bench(const UiState *u)
 {
     const EngineView *e = &u->ev;
-    const BenchSet *b = &u->bench[u->sel];
     double rate = e->rate;
-    int t = u->sel;
-    char s[96];
-    snprintf(s, sizeof(s), "TRACK %d", t + 1);
-    dr_text(12, 28, s, 2, TRK[t], 1.f);
-    int set = b->out - b->in > e->rate / 20;
-    dr_text(110, 33, b->on ? "LOOPING ON THE BENCH" : !e->used[t] ? "EMPTY: RECORD SOMETHING FIRST" : set ? "OFF THE BENCH: A PUTS IT BACK" : "PLAIN TAPE: A, OR JUST START EDITING", TXT_M, b->on ? INK : DIM, 1.f);
+    const int y0 = 28, rh = 80;
+    char s[48];
+    for (int t = 0; t < NTRK; t++) {
+        const BenchSet *b = &u->bench[t];
+        int y = y0 + t * rh, cy = y + rh / 2, sel = t == u->sel, used = e->used[t], on = e->bench_on[t];
+        Col c = used ? TRK[t] : FAINT;
+        if (sel) { dr_round(4, y + 2, SCR_W - 8, rh - 4, 6, PANEL, 1.f); dr_round_line(4, y + 2, SCR_W - 8, rh - 4, 6, col_scale(TRK[t], .6f), 1.f); }
+        snprintf(s, sizeof(s), "%d", t + 1);
+        dr_text(14, cy - 10, s, 3, c, 1.f);
 
-    /* the waveform, zoomed round its loop */
-    int wx = 12, wy = 52, ww = SCR_W - 24, wh = 150;
-    dr_round(wx - 4, wy - 4, ww + 8, wh + 8, 5, PANEL, 1.f);
-    double v0 = 0, vl = e->len > rate * 4 ? (double)e->len : rate * 4;
-    if (set) {
-        double L = (double)(b->out - b->in), pad = L * 0.5 > rate ? L * 0.5 : rate;
-        v0 = (double)b->in - pad; vl = L + 2 * pad;
-        if (v0 < 0) v0 = 0;
-    }
-    #define BX(p) (wx + (int)(((double)(p) - v0) / vl * ww))
-    dr_blend(wx, wy + wh / 2, ww, 1, FAINT, 1.f);
-    if (set) dr_blend(BX(b->in), wy, BX(b->out) - BX(b->in), wh, TRK[t], b->on ? 0.10f : 0.05f);
-    lane_wave_at(t, wx, wy, ww, wh, v0, vl, b->on ? TRK[t] : DIM, 0.85f);
-    if (set) {
-        int hx[2] = { BX(b->in), BX(b->out) };
-        const char *hn[2] = { "START", "END" };
+        /* the loop of tape: two reels, the band round them, the sound printed on it */
+        const float r = 22.f, ax = 70.f, bx = 290.f;
+        double src = on ? e->bench_src[t] : e->pos;
+        float ang = (float)(src / rate * 3.0);
+        int wl = (int)(ax + r * .2f), wr = (int)(bx - r * .2f);
+        dr_blend(wl, cy - r, wr - wl, 2, c, used ? .5f : .3f);   /* the top run */
+        dr_blend(wl, cy + r - 2, wr - wl, 2, c, used ? .5f : .3f);   /* the bottom run */
+        if (used) {
+            double win = rate * 2.0;   /* two seconds of tape between the reels */
+            int ww = wr - wl;
+            lane_wave_at(t, wl, cy - (int)r + 3, ww, (int)(2 * r) - 6, src - win / 2, win, c, on ? .9f : .55f);
+            dr_vline(wl + ww / 2, cy - (int)r - 3, cy + (int)r + 2, INK, sel ? 1.f : .5f);   /* the head */
+        }
         for (int k = 0; k < 2; k++) {
-            int on = k == u->bench_handle;
-            Col c = on ? ACC : DIM;
-            dr_vline(hx[k], wy - 2, wy + wh + 1, c, 1.f);
-            dr_tri((float)hx[k] - 4, (float)(wy + wh + 9), (float)hx[k] + 4, (float)(wy + wh + 9), (float)hx[k], (float)(wy + wh + 3), c, 1.f);
-            if (on) dr_text_c(hx[k], wy + wh + 12, hn[k], TXT_M, ACC, 1.f);
+            float rx = k ? bx : ax;
+            dr_disc(rx, (float)cy, r, DEEP, 1.f);
+            dr_ring(rx, (float)cy, r, c, 1.f);
+            for (int q = 0; q < 3; q++) {
+                float a = ang + q * TAU_F / 3.f;
+                dr_line(rx + cosf(a) * 4.f, cy + sinf(a) * 4.f, rx + cosf(a) * (r - 4.f), cy + sinf(a) * (r - 4.f), c, used ? .8f : .4f, 2.f);
+            }
+            dr_disc(rx, (float)cy, 3.f, c, 1.f);
         }
-        if (b->on) { int px = BX(e->bench_src[t]); dr_vline(px, wy - 2, wy + wh + 1, INK, 1.f); }
-    }
-    #undef BX
 
-    /* what it's doing */
-    int iy = 238;
-    float ratio = powf(2.f, b->semi / 12.f);
-    double L = (double)(b->out - b->in) / rate;
-    snprintf(s, sizeof(s), "SPEED X%.2f", ratio); dr_text(14, iy, s, 2, u->bench_handle == 2 ? ACC : INK, b->on ? 1.f : .4f);
-    if (u->bench_handle == 2) dr_text(14, iy - 12, G_LEFT G_RIGHT " CHANGES THE SPEED", TXT_M, ACC, 1.f);
-    if (fabsf(e->bend[t]) > .02f) { snprintf(s, sizeof(s), "%+.2f  BENT %+.1f", b->semi, e->bend[t]); dr_text(14, iy + 20, s, TXT_M, ACC, 1.f); }
-    else { snprintf(s, sizeof(s), "%+.2f SEMITONES", b->semi); dr_text(14, iy + 20, s, TXT_M, DIM, 1.f); }
-    dr_text(190, iy, b->rev ? "BACKWARDS" : "FORWARDS", 2, b->rev ? ACC : INK, b->on ? 1.f : .4f);
-    snprintf(s, sizeof(s), "LOOP %.2f S, PLAYS IN %.2f S", L, L / ratio); dr_text(190, iy + 20, s, TXT_M, DIM, 1.f);
-
-    /* the four loops going round, drifting against each other */
-    int ry = 312;
-    dr_text(14, ry - 14, "ALL FOUR LOOPS", TXT_M, DIM, 1.f);
-    for (int k = 0; k < NTRK; k++) {
-        float cx = 40.f + k * 70.f, cy = (float)ry + 22.f;
-        int on = e->bench_on[k];
-        if (k == u->sel) dr_ring(cx, cy, 21, ACC, 1.f);   /* the track you're working on */
-        dr_ring(cx, cy, 18, on ? TRK[k] : FAINT, 1.f);
-        if (on) {
-            float a = -TAU_F / 4.f + e->bench_phase[k] * TAU_F;
-            dr_line(cx, cy, cx + cosf(a) * 15.f, cy + sinf(a) * 15.f, TRK[k], 1.f, 2.f);
-            dr_disc(cx + cosf(a) * 15.f, cy + sinf(a) * 15.f, 3, INK, 1.f);
-        }
-        char n[4]; snprintf(n, sizeof(n), "%d", k + 1);
-        dr_text_c((int)cx, (int)cy - 3, n, TXT_M, on ? INK : FAINT, 1.f);
+        /* how it's running */
+        int tx = 330;
+        if (!used) { dr_text(tx, cy - 6, "EMPTY", 2, FAINT, 1.f); continue; }
+        float sp = powf(2.f, (b->semi + (sel ? e->bend[t] : 0.f)) / 12.f);
+        snprintf(s, sizeof(s), on ? "X%.2f" : "X1.00", sp);
+        dr_text(tx, cy - 16, s, 3, on ? INK : DIM, 1.f);
+        dr_text(tx, cy + 12, !on ? "NORMAL" : b->rev ? "BACKWARDS" : "FORWARDS", TXT_M, on && b->rev ? ACC : DIM, 1.f);
     }
-    dr_text(300, ry + 4, "B PLAY/STOP", TXT_M, DIM, 1.f);
-    dr_text(300, ry + 18, "L1 ON THE DECK: ALL LOOPS", TXT_M, DIM, 1.f);
-    dr_text(300, ry + 30, "LINE UP AGAIN AT THE START", TXT_M, DIM, 1.f);
-    {
-        static const char *H[3] = { "START", "END", "SPEED" };
-        char h[96];
-        snprintf(h, sizeof(h), G_UP G_DOWN " TRACK   L1/R1 PICK   " G_LEFT G_RIGHT " %s   A ON/OFF   START PRINT", H[u->bench_handle % 3]);
-        hints(h);
-    }
+    if (fabsf(e->bend[u->sel]) > .02f) { snprintf(s, sizeof(s), "BENT %+.1f", e->bend[u->sel]); dr_text_r(SCR_W - 12, y0 + NTRK * rh + 2, s, TXT_M, ACC, 1.f); }
+    hints(G_UP G_DOWN " TRACK   " G_LEFT G_RIGHT " SLOWER/FASTER   A REVERSE   Y NORMAL   START PRINT");
 }
 
 
@@ -1007,13 +980,10 @@ static void backdrop(void);
 typedef struct { const char *k, *v; } GLine;
 static const GLine G_BENCH[] = {
     { "UP/DOWN", "CHOOSE A TRACK" },
-    { "A", "ON / OFF THE BENCH (ANY EDIT PUTS IT ON)" },
-    { "L1/R1", "WHAT LEFT/RIGHT MOVES: START, END OR SPEED" },
-    { "LEFT/RIGHT", "MOVE IT" },
-    { "Y", "HALF SPEED, DOUBLE SPEED, NORMAL" },
-    { "X", "FORWARDS / BACKWARDS" },
-    { "START", "PRINT IT BACK ONTO THE TAPE (X UNDOES)" },
-    { "SELECT", "CLEAR THE BENCH" },
+    { "LEFT/RIGHT", "SLOWER / FASTER (STOPS AT X0.5, X1, X2)" },
+    { "A", "REVERSE THE TAPE" },
+    { "Y", "BACK TO NORMAL" },
+    { "START", "PRINT IT ONTO THE TAPE (X ON THE DECK UNDOES)" },
     { "LEFT STICK", "UP/DOWN BENDS THE SPEED, LET GO: BACK" }, { NULL, NULL } };
 static const GLine G_SHELF[] = {
     { "A", "PUT THE TAPE IN THE DECK.  HOLD: LISTEN" },
