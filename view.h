@@ -90,7 +90,9 @@ int view_default_look(void);               /* the one a fresh install opens with
 void view_set_look(int n);
 
 void view_draw(uint32_t *fb, const UiState *u);
-void view_splash(uint32_t *fb, float a);
+#define SPLASH_S 1.4   /* how long the intro runs, in seconds (any button skips it) */
+void view_splash(uint32_t *fb, float t);   /* t: seconds into the intro */
+void view_icon(uint32_t *fb);              /* the app icon, drawn in the middle 256 x 256 */
 void view_pocket(uint32_t *fb, const UiState *u);   /* pocket mode: nearly black */
 
 #endif

@@ -8,6 +8,7 @@ PUTTING IT ON
 2. Copy the Apps folder onto the SD card (merge if asked).
 3. Plug the USB adapter in, synth into its input, headphones or a speaker
    into its output. Open FERRIC from Apps.
+   The reels wind up for a moment while it starts; any button skips that.
 
 FIRST TIME
 A one-page guide to the buttons comes up (it's in SETUP > QUICK GUIDE later).

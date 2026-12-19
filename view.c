@@ -1400,19 +1400,57 @@ void view_pocket(uint32_t *fb, const UiState *u)
     dr_text_c(SCR_W / 2, SCR_H - 24, "POCKET MODE: HOLD L1 + R1 TO WAKE", 1, FAINT, 1.f);
 }
 
-void view_splash(uint32_t *fb, float a)
+static float ease(float x) { x = clampf(x, 0.f, 1.f); return x * x * (3.f - 2.f * x); }
+
+void view_splash(uint32_t *fb, float t)
 {
     colours();
     dr_target(fb);
     backdrop();
-    TapeInfo t;
-    memset(&t, 0, sizeof(t));
-    t.seed = 3;
-    snprintf(t.name, sizeof(t.name), "FERRIC");
-    for (int i = 0; i < STRIP_N; i++) t.strip[i] = (uint8_t)(120 + 100 * sinf(i * 0.4f));
-    cassette(SCR_W / 2, 160, 1.3f, &t, 0.3f, 0.7f, a, 0);
-    dr_text_c(SCR_W / 2, 270, "FERRIC", 4, ACC, a);
-    if (GLOW) dr_bloom(SCR_W / 2 - 80, 258, 160, 52, 4, GLOWC, (THEME == 2 ? .7f : 1.1f) * a);
-    dr_text_c(SCR_W / 2, 310, "A FOUR TRACK FOR YOUR POCKET", 1, DIM, a);
+    /* the reels wind up like a tape motor: the speed ramps over WIND seconds, then holds */
+    const float WIND = 0.7f, W = 7.f;
+    float ang = t < WIND ? W * t * t / (2.f * WIND) : W * (t - WIND / 2.f);
+    float a = ease(t / 0.25f) * (1.f - ease((t - (SPLASH_S - 0.2f)) / 0.2f));   /* fade in, and out at the end */
+    TapeInfo ti;
+    memset(&ti, 0, sizeof(ti));
+    ti.seed = 3;
+    int typed = (int)((t - 0.35f) / 0.07f);   /* the name goes on the label a letter at a time */
+    if (typed < 0) typed = 0;
+    if (typed > 6) typed = 6;
+    snprintf(ti.name, sizeof(ti.name), "%.*s", typed, "FERRIC");
+    float shape = ease((t - 0.2f) / 0.6f);    /* and the sound's shape grows along it */
+    for (int i = 0; i < STRIP_N; i++) ti.strip[i] = (uint8_t)((120 + 100 * sinf(i * 0.4f)) * shape);
+    cassette(SCR_W / 2, 160, 1.3f, &ti, ang, 0.7f - 0.04f * t, a, 0);
+    float b = ease((t - 0.75f) / 0.3f) * a;
+    dr_text_c(SCR_W / 2, 270, "FERRIC", 4, ACC, b);
+    if (GLOW) dr_bloom(SCR_W / 2 - 80, 258, 160, 52, 4, GLOWC, (THEME == 2 ? .7f : 1.1f) * b);
+    dr_text_c(SCR_W / 2, 310, "A FOUR TRACK FOR YOUR POCKET", 1, DIM, ease((t - 0.9f) / 0.3f) * a);
     backdrop_end();
+}
+
+void view_icon(uint32_t *fb)
+{
+    int keep = THEME;
+    THEME = 3; colours();   /* always the charcoal Porta One, whatever look is set */
+    dr_target(fb);
+    dr_blend(0, 0, SCR_W, SCR_H, cc(.11f, .11f, .12f), 1.f);
+    float cx = SCR_W / 2.f, cy = SCR_H / 2.f;
+    Col tape = cc(.36f, .22f, .13f), hub = cc(.93f, .91f, .86f);
+    dr_disc(cx, cy, 94.f, tape, 1.f);   /* the wound tape */
+    for (int k = 0; k < 7; k++) dr_ring(cx, cy, 46.f + 7.f * k, col_scale(tape, k % 2 ? 1.35f : .8f), .45f);
+    dr_disc(cx, cy, 40.f, hub, 1.f);    /* the hub, and its teeth */
+    for (int k = 0; k < 6; k++) {
+        float an = -0.3f + (float)k * TAU_F / 6.f;
+        dr_line(cx + cosf(an) * 14.f, cy + sinf(an) * 14.f, cx + cosf(an) * 34.f, cy + sinf(an) * 34.f, cc(.25f, .22f, .20f), 1.f, 6.f);
+    }
+    dr_disc(cx, cy, 13.f, cc(.12f, .11f, .11f), 1.f);
+    for (int k = 0; k < 2; k++) {   /* it's spinning: two amber streaks around the edge */
+        float a0 = 0.5f + k * 3.1416f;
+        for (int i = 0; i < 40; i++) {
+            float t0 = a0 + i * 0.03f, t1 = t0 + 0.03f, f = (float)i / 40.f;
+            dr_line(cx + cosf(t0) * 106.f, cy + sinf(t0) * 106.f, cx + cosf(t1) * 106.f, cy + sinf(t1) * 106.f, ACC, f, 5.f);
+        }
+    }
+    if (GLOW) dr_glow(cx, cy, 110.f, ACC, .10f);
+    THEME = keep; colours();
 }

@@ -326,6 +326,7 @@ static Src pmap[P_COUNT];
 static int pad_learned;
 static int held[B_COUNT];
 static double held_t[B_COUNT], rep_next[B_COUNT];
+static int splash_on;   /* the intro is up: the first press only skips it */
 static int swallow[B_COUNT];   /* the release of a press that only closed something */
 
 static void load_pad(void)
@@ -1347,6 +1348,7 @@ static void press(int b)
 {
     double now = clock_now();
     held[b] = 1; held_t[b] = now; rep_next[b] = now + 0.35;
+    if (splash_on) { splash_on = 0; swallow[b] = 1; return; }
     if (pocket) {   /* locked: only L1 + R1 together wakes it */
         swallow[b] = 1;
         if (held[B_L1] && held[B_R1]) { pocket = 0; say("AWAKE"); }
@@ -1580,6 +1582,32 @@ static void present(void)
 
 int app_quick(void) { return quick; }   /* for the tests */
 
+static SDL_GameController *pad;
+static SDL_Joystick *joy;
+
+static void poll_events(void)
+{
+    SDL_Event e;
+    while (SDL_PollEvent(&e)) {
+        switch (e.type) {
+        case SDL_QUIT: running = 0; break;
+        case SDL_CONTROLLERBUTTONDOWN: { int b = pad_btn(e.cbutton.button); if (b >= 0) press(b); } break;
+        case SDL_CONTROLLERBUTTONUP: { int b = pad_btn(e.cbutton.button); if (b >= 0) release(b); } break;
+        case SDL_CONTROLLERAXISMOTION:
+            if (e.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT) trigger(B_L2, e.caxis.value);
+            else if (e.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT) trigger(B_R2, e.caxis.value);
+            break;
+        case SDL_JOYBUTTONDOWN: case SDL_JOYBUTTONUP: case SDL_JOYHATMOTION: case SDL_JOYAXISMOTION:
+            if (pad) break;
+            if (pad_learned) pad_raw_event(&e); else raw_fallback_event(&e);
+            break;
+        case SDL_JOYDEVICEADDED: if (!pad && !joy) joy = SDL_JoystickOpen(e.jdevice.which); break;
+        case SDL_AUDIODEVICEADDED: audio_device_event(1, e.adevice.iscapture, e.adevice.which); break;
+        case SDL_AUDIODEVICEREMOVED: audio_device_event(0, e.adevice.iscapture, e.adevice.which); break;
+        }
+    }
+}
+
 int main(int argc, char **argv)
 {
     setup_rebuild();
@@ -1612,12 +1640,10 @@ int main(int argc, char **argv)
     g_tex = SDL_CreateTexture(g_ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, SCR_W, SCR_H);
     g_fb = malloc(SCR_W * SCR_H * 4);
     if (!g_tex || !g_fb) { nlog("screen buffer failed"); return 1; }
-    view_splash(g_fb, 1.f);
+    view_splash(g_fb, 0.f);
     present();
 
     load_pad();
-    SDL_GameController *pad = NULL;
-    SDL_Joystick *joy = NULL;
     for (int i = 0; i < SDL_NumJoysticks(); i++) {
         if (!pad_learned && SDL_IsGameController(i)) { pad = SDL_GameControllerOpen(i); if (pad) break; }
         if (!joy) joy = SDL_JoystickOpen(i);
@@ -1636,7 +1662,14 @@ int main(int argc, char **argv)
     store_init();
     if (!(tape_id > 0 && load_tape(tape_id))) new_tape();
     audio_start(&acfg);
-    SDL_Delay(400);
+    /* the intro: the reels wind up and the name goes on the label. Any button skips it. */
+    splash_on = 1;
+    while (running && splash_on && clock_now() < SPLASH_S) {
+        poll_events();
+        view_splash(g_fb, (float)clock_now());
+        present();
+    }
+    splash_on = 0;
     if (!seen_guide) guide_open = 1;
 
     wx.rng = (uint32_t)time(NULL) | 1u;
@@ -1648,25 +1681,7 @@ int main(int argc, char **argv)
         double now = clock_now();
         double dt = now - last;
         last = now;
-        SDL_Event e;
-        while (SDL_PollEvent(&e)) {
-            switch (e.type) {
-            case SDL_QUIT: running = 0; break;
-            case SDL_CONTROLLERBUTTONDOWN: { int b = pad_btn(e.cbutton.button); if (b >= 0) press(b); } break;
-            case SDL_CONTROLLERBUTTONUP: { int b = pad_btn(e.cbutton.button); if (b >= 0) release(b); } break;
-            case SDL_CONTROLLERAXISMOTION:
-                if (e.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT) trigger(B_L2, e.caxis.value);
-                else if (e.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT) trigger(B_R2, e.caxis.value);
-                break;
-            case SDL_JOYBUTTONDOWN: case SDL_JOYBUTTONUP: case SDL_JOYHATMOTION: case SDL_JOYAXISMOTION:
-                if (pad) break;
-                if (pad_learned) pad_raw_event(&e); else raw_fallback_event(&e);
-                break;
-            case SDL_JOYDEVICEADDED: if (!pad && !joy) joy = SDL_JoystickOpen(e.jdevice.which); break;
-            case SDL_AUDIODEVICEADDED: audio_device_event(1, e.adevice.iscapture, e.adevice.which); break;
-            case SDL_AUDIODEVICEREMOVED: audio_device_event(0, e.adevice.iscapture, e.adevice.which); break;
-            }
-        }
+        poll_events();
         held_buttons(now);
         audio_poll(now);
 

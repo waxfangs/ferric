@@ -746,7 +746,22 @@ int main(int argc, char **argv)
     u.send_open = 0;
     u.tab = TAB_DECK; u.confirm = "BOUNCE THE OTHER TRACKS ONTO TRACK 3? START AGAIN TO DO IT";
     shot(shots, "5-confirm", &u, fb);
-    view_splash(fb, 1.f);
+    {   /* a few moments of the intro, and the icon */
+        static const float T[] = { 0.15f, 0.5f, 0.9f };
+        for (int k = 0; k < 3; k++) {
+            view_splash(fb, T[k]);
+            char p[600]; snprintf(p, sizeof(p), "%s/0-splash-%d.ppm", shots, k);
+            FILE *f = fopen(p, "wb"); fprintf(f, "P6 %d %d 255\n", SCR_W, SCR_H);
+            for (int i = 0; i < SCR_W * SCR_H; i++) { uint32_t q = fb[i]; fputc((q >> 16) & 255, f); fputc((q >> 8) & 255, f); fputc(q & 255, f); }
+            fclose(f);
+        }
+        view_icon(fb);
+        char p[600]; snprintf(p, sizeof(p), "%s/icon.ppm", shots);
+        FILE *f = fopen(p, "wb"); fprintf(f, "P6 %d %d 255\n", SCR_W, SCR_H);
+        for (int i = 0; i < SCR_W * SCR_H; i++) { uint32_t q = fb[i]; fputc((q >> 16) & 255, f); fputc((q >> 8) & 255, f); fputc(q & 255, f); }
+        fclose(f);
+    }
+    view_splash(fb, SPLASH_S - 0.25f);
     { char p[600]; snprintf(p, sizeof(p), "%s/0-splash.ppm", shots); FILE *f = fopen(p, "wb"); fprintf(f, "P6 %d %d 255\n", SCR_W, SCR_H); for (int i = 0; i < SCR_W * SCR_H; i++) { uint32_t q = fb[i]; fputc((q >> 16) & 255, f); fputc((q >> 8) & 255, f); fputc(q & 255, f); } fclose(f); }
 
     printf(fails ? "\n%d CHECKS FAILED\n" : "\nall checks passed\n", fails);

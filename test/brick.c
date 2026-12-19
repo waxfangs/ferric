@@ -1074,13 +1074,15 @@ static void mash_end(void)
     SDL_Event e; memset(&e, 0, sizeof(e)); e.type = SDL_QUIT; push(MASH_SECS + 1, e);
 }
 
+/* the scripts were timed for a 0.4 s start; the intro now runs SPLASH_S (no presses, so it isn't skipped) */
+#define SPLASH_SHIFT (SPLASH_S - 0.4)
 static void run_script(void)
 {
     double t = (double)now_us / 1e6;
     if (run_no == 4 && !mash_done) {
         if (t >= MASH_SECS) mash_end(); else mash_step(t);
     }
-    while (step_i < nsteps && script[step_i].t <= t) {
+    while (step_i < nsteps && script[step_i].t + SPLASH_SHIFT <= t) {
         const Step *s = &script[step_i];
         if (s->kind == K_UNTIL) {
             static int waited;
@@ -1091,14 +1093,14 @@ static void run_script(void)
         step_i++;
         switch (s->kind) {
         case K_UNTIL: break;
-        case K_TAP: button(s->arg, 1, s->t); button(s->arg, 0, s->t + 0.08); break;
-        case K_TABS: for (int k = 0; k < s->arg; k++) { button(L_R2, 1, s->t + 0.07 * k); button(L_R2, 0, s->t + 0.07 * k + 0.035); } break;
-        case K_HOLD: button(s->arg, 1, s->t); button(s->arg, 0, s->t + s->secs); break;
+        case K_TAP: button(s->arg, 1, (s->t + SPLASH_SHIFT)); button(s->arg, 0, (s->t + SPLASH_SHIFT) + 0.08); break;
+        case K_TABS: for (int k = 0; k < s->arg; k++) { button(L_R2, 1, (s->t + SPLASH_SHIFT) + 0.07 * k); button(L_R2, 0, (s->t + SPLASH_SHIFT) + 0.07 * k + 0.035); } break;
+        case K_HOLD: button(s->arg, 1, (s->t + SPLASH_SHIFT)); button(s->arg, 0, (s->t + SPLASH_SHIFT) + s->secs); break;
         case K_SHOT: save_shot(s->name); break;
         case K_CABLE: cable = s->arg; printf("  (cable %s)\n", cable ? "patched out to in" : "unplugged"); break;
         case K_PLAYER: player = s->arg; break;
         case K_CHECK: s->fn(); break;
-        case K_QUIT: { SDL_Event e; memset(&e, 0, sizeof(e)); e.type = SDL_QUIT; push(s->t, e); } break;
+        case K_QUIT: { SDL_Event e; memset(&e, 0, sizeof(e)); e.type = SDL_QUIT; push((s->t + SPLASH_SHIFT), e); } break;
         case K_SAY: say_(s->name); break;
         }
     }
