@@ -1325,7 +1325,7 @@ static void quick(const UiState *u)
         vu(mx, 34, 158, 34, e->in_peak, "IN");
     }
     fmt_time((double)e->len / rate, b, sizeof(b), 0);
-    char tl[40]; snprintf(tl, sizeof(tl), "TAPE %s", b);
+    char tl[72]; snprintf(tl, sizeof(tl), "TAPE %s", b);
     dr_text_r(SCR_W - 12, 80, tl, 1, DIM, 1.f);
 
     /* the four lanes */

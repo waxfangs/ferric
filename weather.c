@@ -58,8 +58,6 @@ void wx_step(Weather *w, double dt)
     while (w->ht >= 0.25) {
         w->ht -= 0.25;
         int i = w->hw;
-        float ks = 0.f;
-        for (int p = 0; p < NPEDAL; p++) ks += w->knob[p][0];
         for (int t = 0; t < NTRK; t++) { w->hs[t][i] = w->on && w->amt[WX_SPEED] > 0.f ? w->speed[t] : 0.f; w->hl[t][i] = w->on && w->amt[WX_LEVELS] > 0.f ? w->level[t] : 0.f; }
         w->hk[i] = w->on && w->amt[WX_KNOBS] > 0.f ? w->knob[0][0] : 0.f;
         w->hd[i] = w->drop_seen;

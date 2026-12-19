@@ -500,7 +500,8 @@ static void weather_tests(void)
     for (int i = 0; i < 60 * 600; i++) {
         wx_step(&w, 1.0 / 60);
         float x = w.speed[0];
-        if (x < lo) lo = x; if (x > hi) hi = x;
+        if (x < lo) lo = x;
+        if (x > hi) hi = x;
         if (i % 60 == 0) { if (i && fabsf(x - prev) > jump) jump = fabsf(x - prev); prev = x; }
     }
     printf("  ten minutes of drift: %.2f .. %.2f, at most %.2f in a second\n", lo, hi, jump);
