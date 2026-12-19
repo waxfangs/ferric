@@ -697,9 +697,7 @@ int main(int argc, char **argv)
         engine_set_click(1, 96.f); u.bpm = 96.f; u.zero_pos = 1.5 * SR;
         engine_set_pair(1); u.pair_in = 1; engine_arm(2);
         run_cap(SR / 50, NULL);
-        u.fx.on[PD_ECHO] = u.fx.on[PD_SAT] = 1; u.fx.freeze = 1;   /* so the deck's one quiet status line shows */
         u.tab = TAB_DECK; shot(shots, "1b-deck-pair-armed", &u, fb);
-        u.fx.on[PD_ECHO] = u.fx.on[PD_SAT] = 0; u.fx.freeze = 0;
         engine_arm(-1); engine_set_pair(0); u.pair_in = 0; engine_set_click(0, 96.f); u.zero_pos = -1;
         engine_locate(3.1 * SR); engine_play(); run(0.3);
     }
@@ -711,8 +709,6 @@ int main(int argc, char **argv)
         for (int k = 0; k < NTRK; k++) engine_bench_get(k, &u.bench[k]);
         u.bench_handle = 2;
         u.tab = TAB_BENCH; shot(shots, "6-bench", &u, fb);
-        fx_defaults(&u.fx); u.fx.on[PD_ECHO] = u.fx.on[PD_SAT] = u.fx.on[PD_SMEAR] = 1; u.fx.freeze = 1; u.fx_sel = PD_ECHO;
-        u.tab = TAB_FX; shot(shots, "7-fx", &u, fb);
     }
     /* a fuller shelf */
     for (int k = 0; k < 4; k++) { TapeInfo x; store_new(&x); for (int i = 0; i < STRIP_N; i++) x.strip[i] = (uint8_t)(k * 50 + 60 * (1 + sinf(i * 0.3f * (k + 1)))); x.len = (k + 2) * 40L * SR; x.used = (1 << (k + 1)) - 1; x.plays = k * 14; x.worn = k * 25.f; x.created += k + 1; store_save(&x, 0); store_wait(); }
@@ -721,13 +717,6 @@ int main(int argc, char **argv)
     u.shelf = sh; u.shelf_n = n; u.shelf_sel = 1;
     u.shelf_sel = 4;
     u.tab = TAB_SHELF; shot(shots, "3-shelf", &u, fb);
-    {
-        static Weather w; wx_init(&w, 3); w.on = 1; w.amt[WX_DROPOUTS] = .4f; w.amt[WX_WEAR] = .5f;
-        for (int i = 0; i < 40 * 60; i++) { wx_step(&w, 1.0 / 60); if (i % 97 < 9) wx_note_drop(&w, .3f + .02f * (float)(i % 7)); }
-        WeatherNow wn; wx_now(&w, store_age(&back), &wn); engine_weather(&wn);
-        u.wx = &w; u.wx_row = 0; u.wx_last = "TRACK 3 BACKWARDS, ECHO ON"; u.wx_undo_n = 2;
-        u.tab = TAB_WEATHER; shot(shots, "8-weather", &u, fb);
-    }
     static const char *names[] = { "INPUT GAIN", "HEAR THE INPUT", "LATENCY", "MEASURE LATENCY", "ADD-ON TAKES KEEP", "TAPE MOTOR", "OUTPUT", "LEVEL", "LONGEST TAPE" };
     static const char *vals[] = { "+6 DB", "ALWAYS", "31.9 MS (MEASURED)", "PRESS A", "70%", "REAL", "ADAPTER", "0 DB", "12 MIN" };
     u.setup_n = 9;

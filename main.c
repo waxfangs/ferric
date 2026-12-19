@@ -23,7 +23,7 @@
 #include "fx.h"
 #include "weather.h"
 
-#define VERSION "0.4.0"
+#define VERSION "0.5.0"
 
 enum { B_UP, B_DOWN, B_LEFT, B_RIGHT, B_A, B_B, B_X, B_Y,
        B_L1, B_R1, B_L2, B_R2, B_START, B_SELECT, B_MENU, B_COUNT };
@@ -55,14 +55,11 @@ static int mix_knob, y_used;                 /* the MIXER's knob that Y + LEFT/R
 static long cal_frames = 0, cal_cushion = 0, trim = 0;   /* the measured round trip, and a nudge */
 static char out_key[96] = "";
 static int seen_guide;
-static FxParams fxp;
-static int fx_pre, fx_sel, bench_handle;
+static int bench_handle;
 static int guide_open;
 static int cal_guard;          /* after measuring: the input stays silent until the cable is out */
 static int dirty;
 static double dirty_t;
-static Weather wx;
-static int wx_row;
 static int pocket;             /* the screen dark, the buttons locked (L1 + R1 wakes it) */
 static int shelf_sort;         /* 0 newest first, 1 last played first */
 static int look;               /* SETUP > LOOK: which of the four looks (see view.c) */
@@ -132,15 +129,8 @@ static void load_state(void)
         else if (!strcmp(k, "output")) snprintf(out_key, sizeof(out_key), "%s", v);
         else if (!strcmp(k, "longest")) max_minutes = atoi(v);
         else if (!strcmp(k, "seen_guide")) seen_guide = atoi(v);
-        else if (!strcmp(k, "fx_pre")) fx_pre = atoi(v);
         else if (!strcmp(k, "shelf_sort")) shelf_sort = atoi(v) ? 1 : 0;
         else if (!strcmp(k, "look")) look = atoi(v);
-        else if (!strcmp(k, "weather")) wx.on = atoi(v);
-        else if (!strncmp(k, "wx", 2) && k[2] >= '1' && k[2] <= '0' + NWX) wx.amt[k[2] - '1'] = fminf(1.f, fmaxf(0.f, (float)atof(v)));
-        else if (!strncmp(k, "fx", 2) && k[2] >= '1' && k[2] <= '0' + NPEDAL) {
-            int i = k[2] - '1';
-            sscanf(v, "%d:%f:%f", &fxp.on[i], &fxp.k1[i], &fxp.k2[i]);
-        }
     }
     fclose(f);
     tab = TAB_DECK;   /* always open on the deck */
@@ -158,12 +148,9 @@ static void save_state(void)
                "cal_frames %ld\ncal_cushion %ld\ntrim %ld\nlongest %d\nseen_guide %d\n",
             tab, sel, tape_id, in_gain_db, level_db, add_keep, monitor, motor, rec_mode, cal_frames, cal_cushion, trim, max_minutes, seen_guide);
     if (out_key[0]) fprintf(f, "output %s\n", out_key);
-    fprintf(f, "fx_pre %d\nshelf_sort %d\nlook %d\n", fx_pre, shelf_sort, look);
+    fprintf(f, "shelf_sort %d\nlook %d\n", shelf_sort, look);
     fprintf(f, "rec_wait %d\ntrigger %.0f\nsilence %.0f\n", rec_wait, trig_db, silence_s);
     fprintf(f, "pair %d\nclick %d\nbpm %.0f\n", pair_in, click_mode, bpm);
-    for (int i = 0; i < NPEDAL; i++) fprintf(f, "fx%d %d:%.3f:%.3f\n", i + 1, fxp.on[i], fxp.k1[i], fxp.k2[i]);
-    fprintf(f, "weather %d\n", wx.on);
-    for (int i = 0; i < NWX; i++) fprintf(f, "wx%d %.2f\n", i + 1, wx.amt[i]);
     if (fclose(f) == 0) rename("state.txt.tmp", "state.txt");
     dirty = 0;
 }
@@ -195,24 +182,11 @@ static TapeInfo shelf_list[MAX_TAPES];
 static int shelf_n, shelf_sel;
 static int export_after_save;
 
-/* the tape keeps its own sound: the rack, where it sits, the weather, the sends */
-static void capture_sound(TapeInfo *t)
-{
-    EngineView v; engine_view(&v);
-    t->has_sound = 1;
-    t->fx = fxp; t->fx.freeze = 0;
-    t->fx_pre = fx_pre;
-    t->fx_send = 0;
-    for (int k = 0; k < NTRK; k++) if (v.fx_send[k]) t->fx_send |= 1 << k;
-    t->wx_on = wx.on;
-    for (int i = 0; i < NWX; i++) t->wx_amt[i] = wx.amt[i];
-}
-
 static void save_now(void)
 {
     pending_tracks |= engine_take_dirty();
     store_capture(&cur);
-    capture_sound(&cur);
+    cur.has_sound = 0;
     store_save(&cur, pending_tracks);
     pending_tracks = 0; pending_meta = 0;
     last_save = clock_now();
@@ -222,7 +196,7 @@ static void refresh_shelf(void)
 {
     store_wait();
     shelf_n = store_list(shelf_list, MAX_TAPES);
-    for (int i = 0; i < shelf_n; i++) if (shelf_list[i].id == cur.id) { store_capture(&cur); capture_sound(&cur); shelf_list[i] = cur; }
+    for (int i = 0; i < shelf_n; i++) if (shelf_list[i].id == cur.id) { store_capture(&cur); cur.has_sound = 0; shelf_list[i] = cur; }
     if (shelf_sort) {   /* last played first; never-played tapes by when they were made */
         for (int i = 1; i < shelf_n; i++) {
             TapeInfo x = shelf_list[i];
@@ -259,23 +233,6 @@ static void drop_if_blank(void)
     cur.id = 0;
 }
 
-/* ---------- accidents, kept for undoing ---------- */
-static Scene wx_hist[WX_UNDO];
-static int wx_hn;
-static char wx_last[96];
-static void wx_forget(void) { wx_hn = 0; wx_last[0] = 0; }
-static void wx_push(void)
-{
-    if (wx_hn == WX_UNDO) { memmove(wx_hist, wx_hist + 1, sizeof(Scene) * (WX_UNDO - 1)); wx_hn--; }
-    wx_capture(&wx_hist[wx_hn++], &fxp);
-}
-static void wx_set_scene(const Scene *s)
-{
-    fxp = s->fx;
-    wx_apply(s);
-    mark();
-}
-
 static void new_tape(void)
 {
     zero_pos = -1;
@@ -286,7 +243,6 @@ static void new_tape(void)
     if (!store_new(&cur)) { say("CAN'T WRITE TO THE CARD"); return; }
     tape_id = cur.id; played_this_load = 0;
     pending_tracks = 0; pending_meta = 0;
-    wx_forget();
     nlog("new tape %d '%s'", cur.id, cur.name);
     mark();
 }
@@ -301,16 +257,6 @@ static int load_tape(int id)
     if (!store_load(id, &t)) return 0;
     cur = t;
     tape_id = id; played_this_load = 0;
-    wx_forget();
-    if (t.has_sound) {   /* the tape's own sound comes back with it */
-        fxp = t.fx; fxp.freeze = 0;
-        fx_pre = t.fx_pre;
-        engine_fx_set(&fxp); engine_set_fx_pre(fx_pre);
-        wx.on = t.wx_on;
-        for (int i = 0; i < NWX; i++) wx.amt[i] = t.wx_amt[i];
-        if (!wx.on) wx_calm(&wx);
-        for (int k = 0; k < NTRK; k++) engine_set_fx_send(k, (t.fx_send >> k) & 1);
-    }
     pending_tracks = 0; pending_meta = 0;
     mark();
     return 1;
@@ -521,31 +467,33 @@ static const char *SETUP_HELP[S_COUNT] = {
     "WHERE THE SOUND GOES: THE USB ADAPTER OR THE BRICK'S OWN JACK.",
     "THE OVERALL VOLUME.",
     "HOW MUCH ROOM EACH TAPE HAS. LONGER TAPES USE MORE MEMORY. TAKES EFFECT THE NEXT TIME FERRIC OPENS.",
-    "PUT WAV OR AIFF FILES IN THE BRING-IN FOLDER (YOUR TAPED OUTPUT AND MIXDOWNS ARE LISTED TOO). LEFT/RIGHT CHOOSES ONE, A LAYS IT ON THE TRACK CHOSEN ON THE DECK, FROM WHERE THE TAPE IS. X ON THE DECK UNDOES IT.",
-    "PRESS A: A SCAN-ME CODE FOR YOUR IPAD OR PHONE ON THE SAME WI-FI. DOWNLOAD YOUR MIXDOWNS, TAPED OUTPUT AND EACH TAPE'S TRACKS (WAV). ONLY OPEN WHILE THAT SCREEN IS UP. X THEN X AGAIN: THE PAGE CAN SEND A WAV OR AIFF TO THE BRICK AS A NEW TAPE.",
+    "PUT WAV OR AIFF FILES IN THE BRING-IN FOLDER (YOUR MIXDOWNS ARE LISTED TOO). LEFT/RIGHT CHOOSES ONE, A LAYS IT ON THE TRACK CHOSEN ON THE DECK, FROM WHERE THE TAPE IS. X ON THE DECK UNDOES IT.",
+    "PRESS A: A SCAN-ME CODE FOR YOUR IPAD OR PHONE ON THE SAME WI-FI. DOWNLOAD YOUR MIXDOWNS AND EACH TAPE'S TRACKS (WAV). ONLY OPEN WHILE THAT SCREEN IS UP. X THEN X AGAIN: THE PAGE CAN SEND A WAV OR AIFF TO THE BRICK AS A NEW TAPE.",
     "PRESS A: THE SCREEN GOES DARK AND THE BUTTONS LOCK, SO A LONG TAKE IN A BAG OR POCKET IS SAFE. EVERYTHING KEEPS RUNNING. HOLD L1 + R1 TOGETHER TO WAKE IT.",
     "HOW FERRIC LOOKS: PORTA ONE (CHARCOAL), PORTASTUDIO (CREAM), CYANOTYPE (BLUEPRINT BLUE) OR OXIDE (AMBER GLOW). LEFT/RIGHT CHANGES IT AT ONCE AND FERRIC REMEMBERS.",
     "PRESS A FOR THE ONE-PAGE GUIDE TO THE BUTTONS.",
     "PRESS A TWICE TO CLOSE FERRIC. YOUR TAPE IS SAVED FIRST. (HOLDING MENU FOR A SECOND DOES THE SAME.)",
-    "PRESS A (OR LEFT/RIGHT) TO SHOW OR HIDE THE RARELY NEEDED SETTINGS: LATENCY, TAPE MOTOR AND LONGEST TAPE.",
+    "PRESS A (OR LEFT/RIGHT) TO SHOW OR HIDE THE RARELY NEEDED SETTINGS: A ON THE DECK, STOP AFTER SILENCE, ADD-ON TAKES KEEP, LATENCY, TAPE MOTOR AND LONGEST TAPE.",
 };
 static int setup_row = S_INPUTS, setup_pos;   /* setup_row: which setting; setup_pos: where it sits on the screen */
 /* grouped: recording, timing, the tape, the sound out, FERRIC itself */
-static const int SETUP_ORDER[S_COUNT] = { S_INPUTS, S_GAIN, S_MONITOR, S_RECORD, S_TRIGGER, S_SILENCE,
+static const int SETUP_ORDER[S_COUNT] = { S_INPUTS, S_GAIN, S_MONITOR, S_TRIGGER,
                                           S_CLICK, S_TEMPO, S_MEASURE,
-                                          S_KEEP, S_IMPORT, S_SEND, S_ADVANCED, S_LATENCY, S_MOTOR, S_LONGEST,
+                                          S_IMPORT, S_SEND,
                                           S_OUTPUT, S_LEVEL,
-                                          S_POCKET, S_LOOK, S_GUIDE, S_QUIT };
+                                          S_POCKET, S_LOOK, S_GUIDE,
+                                          S_ADVANCED, S_RECORD, S_SILENCE, S_KEEP, S_LATENCY, S_MOTOR, S_LONGEST,
+                                          S_QUIT };
 /* the rarely used settings stay folded away behind ADVANCED until you open it */
 static int adv_open;
-static int setup_is_adv(int r) { return r == S_LATENCY || r == S_MOTOR || r == S_LONGEST; }
+static int setup_is_adv(int r) { return r == S_RECORD || r == S_SILENCE || r == S_KEEP || r == S_LATENCY || r == S_MOTOR || r == S_LONGEST; }
 static int setup_vis[S_COUNT], setup_nvis;   /* the rows on show, in order (indexes into SETUP_ORDER) */
 static void setup_rebuild(void)
 {
     setup_nvis = 0;
     for (int i = 0; i < S_COUNT; i++) if (adv_open || !setup_is_adv(SETUP_ORDER[i])) setup_vis[setup_nvis++] = i;
 }
-static int setup_gap_before(int pos) { int r = SETUP_ORDER[setup_vis[pos]]; return pos > 0 && (r == S_CLICK || r == S_KEEP || r == S_OUTPUT || r == S_POCKET); }
+static int setup_gap_before(int pos) { int r = SETUP_ORDER[setup_vis[pos]]; return pos > 0 && (r == S_CLICK || r == S_IMPORT || r == S_OUTPUT || r == S_POCKET || r == S_ADVANCED || r == S_QUIT); }
 static long cur_latency;
 static char wavs[64][64];
 static int nwavs, wav_sel;
@@ -677,60 +625,9 @@ static void do_confirmed(void)
     }
 }
 
-/* ---------- taping what you hear ---------- */
-static FILE *orf;
-static long or_frames;
-static double or_hdr_t;
-static void or_header(void)
-{
-    unsigned bytes = (unsigned)(or_frames * 4);
-    unsigned char h[44] = { 'R','I','F','F', 0,0,0,0, 'W','A','V','E', 'f','m','t',' ', 16,0,0,0, 1,0, 2,0, 0,0,0,0, 0,0,0,0, 4,0, 16,0, 'd','a','t','a', 0,0,0,0 };
-    unsigned v[4] = { 36 + bytes, (unsigned)acfg.rate, (unsigned)acfg.rate * 4, bytes };
-    int at[4] = { 4, 24, 28, 40 };
-    for (int k = 0; k < 4; k++) for (int b = 0; b < 4; b++) h[at[k] + b] = (unsigned char)(v[k] >> (8 * b));
-    long here = ftell(orf);
-    fseek(orf, 0, SEEK_SET);
-    fwrite(h, 1, 44, orf);
-    fseek(orf, here > 44 ? here : 44, SEEK_SET);
-}
-static void or_drain(void)
-{
-    static int16_t buf[2 * 4096];
-    int n;
-    while (orf && (n = engine_outrec_take(buf, 4096)) > 0) { fwrite(buf, 4, (size_t)n, orf); or_frames += n; }
-}
-static void outrec_toggle(void)
-{
-    if (orf) {
-        engine_outrec(0);
-        or_drain();
-        or_header();
-        fclose(orf); orf = NULL;
-        say("TAPED %.0f S TO MIXDOWNS/ (BRING IT IN FROM SETUP)", (double)or_frames / acfg.rate);
-        nlog("taped the output: %ld frames", or_frames);
-        return;
-    }
-    char nm[32], path[128];
-    snprintf(nm, sizeof(nm), "%s", cur.name);
-    for (char *p = nm; *p; p++) if (*p == ' ') *p = '-';
-    for (int i = 1; i < 1000; i++) {
-        snprintf(path, sizeof(path), "mixdowns/live-%04d-%s-%d.wav", cur.id, nm, i);
-        FILE *t = fopen(path, "rb");
-        if (!t) break;
-        fclose(t);
-    }
-    orf = fopen(path, "wb");
-    if (!orf) { say("CAN'T WRITE TO THE CARD"); return; }
-    or_frames = 0;
-    or_header();
-    or_hdr_t = 0;
-    engine_outrec(1);
-    say("TAPING WHAT YOU HEAR (START AGAIN TO STOP)");
-}
-
 /* ---------- the shelf's extras ---------- */
-enum { M_COPY, M_MIX, M_OLDNAME, M_UNERASE, M_SORT, M_COUNT };
-static const char *MENU_ITEMS[M_COUNT] = { "COPY THIS TAPE", "MIX IT DOWN TO A WAV", "THE OLD NAME BACK", "BRING BACK THE LAST ERASED", "SORT: NEWEST / LAST PLAYED" };
+enum { M_COPY, M_MIX, M_UNERASE, M_COUNT };
+static const char *MENU_ITEMS[M_COUNT] = { "COPY THIS TAPE", "MIX IT DOWN TO A WAV", "BRING BACK THE LAST ERASED" };
 static int menu_open, menu_row;
 static int name_undo_id;
 static unsigned name_undo_seed;
@@ -754,7 +651,7 @@ static void rename_tape(TapeInfo *t, unsigned seed)
 static void menu_do(int m)
 {
     menu_open = 0;
-    if (shelf_sel >= shelf_n && m != M_UNERASE && m != M_SORT) return;
+    if (shelf_sel >= shelf_n && m != M_UNERASE) return;
     TapeInfo *t = &shelf_list[shelf_sel];
     switch (m) {
     case M_COPY:
@@ -768,28 +665,11 @@ static void menu_do(int m)
         export_after_save = 1;
         say("MIXING DOWN %s...", cur.name);
         break;
-    case M_OLDNAME:
-        for (int i = 0; i < shelf_n; i++) if (shelf_list[i].id == name_undo_id) {
-            unsigned s = shelf_list[i].seed;
-            rename_tape(&shelf_list[i], name_undo_seed);
-            name_undo_seed = s;   /* again swaps back */
-            shelf_sel = i;
-            say("NAMED %s AGAIN", shelf_list[i].name);
-            return;
-        }
-        say("NO NAME TO GO BACK TO");
-        break;
     case M_UNERASE: {
         int id = store_unerase();
         if (!id) { say("NOTHING IN THE ERASED FOLDER"); break; }
         refresh_shelf(); shelf_select_id(id);
         say("%s IS BACK ON THE SHELF", shelf_list[shelf_sel].name);
-    } break;
-    case M_SORT: {
-        int id = shelf_sel < shelf_n ? shelf_list[shelf_sel].id : 0;
-        shelf_sort = !shelf_sort; mark();
-        refresh_shelf(); shelf_select_id(id);
-        say(shelf_sort ? "LAST PLAYED FIRST" : "NEWEST FIRST");
     } break;
     }
 }
@@ -897,7 +777,6 @@ static void dmenu_do(int m)
     }
 }
 
-static void fx_changed(void) { engine_fx_set(&fxp); mark(); }
 
 /* a track onto the bench: the deck loop if there is one, otherwise 2 s around the tape */
 static void bench_toggle(const EngineView *v)
@@ -926,141 +805,8 @@ static void bench_move(int dir, double held_for)
     engine_bench_set(sel, &b);
 }
 
-/* ---------- QUICK mode (SELECT + START): four tracks, three buttons ----------
- * A records on the next empty track, B plays or stops, X undoes, and it all saves itself on a tape
- * named QUICK. The same two buttons together go back to full FERRIC, on the tape and screen you left. */
-static int quick;                        /* the stripped-down screen is up */
-static int quick_taken;                  /* tracks recorded here (a very quiet take still counts as taken) */
-static int quick_back_id, quick_back_tab;
-static long quick_take_from;             /* where the take began: the tape goes back there when it ends */
-static long quick_rewind = -1;
-static int switch_want;                  /* SELECT + START came: change over as soon as no take is running */
-static double switch_t;
-static int loop_snap_ok, loop_snap_stage, loop_snap_on;   /* the deck loop as it was just before START (so a chord can take START back) */
-static long loop_snap_in, loop_snap_out;
-static double loop_snap_t;
-static int deferred[B_COUNT];            /* SELECT, and START on FX and WEATHER, act when they come back up */
-
-static int quick_next(const EngineView *v)
-{
-    for (int t = 0; t < NTRK; t++) if (!v->used[t] && !((quick_taken >> t) & 1) && !v->bench_on[t]) return t;
-    return -1;
-}
-
-/* the QUICK tape to carry on with (fresh: a new one), or a new one if there isn't room left on any */
-static void quick_tape(int fresh)
-{
-    refresh_shelf();
-    int best = -1, n = 0;
-    long bt = -1;
-    for (int i = 0; i < shelf_n; i++) {
-        if (strncmp(shelf_list[i].name, "QUICK", 5) != 0) continue;
-        n++;
-        if (!fresh && shelf_list[i].used != (1 << NTRK) - 1 && shelf_list[i].created >= bt) { bt = shelf_list[i].created; best = shelf_list[i].id; }
-    }
-    if (best > 0 && load_tape(best)) return;
-    new_tape();
-    if (n) snprintf(cur.name, sizeof(cur.name), "QUICK %d", n + 1);
-    else snprintf(cur.name, sizeof(cur.name), "QUICK");
-    pending_meta = 1;
-}
-
-static void quick_enter(void)
-{
-    preview_stop();
-    menu_open = dmenu_open = guide_open = 0; confirm_what = C_NONE;
-    quick_back_id = cur.id; quick_back_tab = tab;
-    EngineView v; engine_view(&v);
-    if (v.armed >= 0) engine_arm(-1);
-    engine_stop();
-    tab = TAB_DECK;
-    quick_tape(0);
-    quick = 1; quick_taken = 0; quick_rewind = -1;
-    say("QUICK: A RECORDS, B PLAYS, X UNDOES (MENU: HELP)");
-    nlog("quick mode on: tape %d '%s'", cur.id, cur.name);
-}
-
-static void quick_leave(void)
-{
-    guide_open = 0;
-    quick = 0; quick_rewind = -1;
-    if (!(quick_back_id > 0 && load_tape(quick_back_id))) new_tape();
-    tab = quick_back_tab;
-    if (tab == TAB_SHELF) refresh_shelf();
-    if (tab == TAB_SETUP) scan_wavs();
-    say("FULL FERRIC: %s", cur.name);
-    nlog("quick mode off: back to tape %d '%s'", cur.id, cur.name);
-    mark();
-}
-
-/* SELECT and START are both down. Whatever the first of them did alone is taken back, then the modes swap
- * (waiting for a take to finish first, so nothing recorded is lost). */
-static void chord(double now)
-{
-    if (loop_snap_ok && now - loop_snap_t < 0.6) engine_loop_restore(loop_snap_stage, loop_snap_on, loop_snap_in, loop_snap_out);
-    loop_snap_ok = 0;
-    menu_open = dmenu_open = 0;
-    confirm_what = C_NONE;
-    deferred[B_SELECT] = deferred[B_START] = 0;
-    swallow[B_SELECT] = swallow[B_START] = 1;
-    if (switch_want) return;
-    switch_want = 1; switch_t = now;
-    EngineView v; engine_view(&v);
-    if (v.rec_track >= 0) engine_finish_take();
-}
-
-static void quick_press(int b)
-{
-    EngineView v; engine_view(&v);
-    switch (b) {
-    case B_A:
-        if (v.rec_track >= 0) {   /* ends the take: the tape stops and goes back to where it began */
-            engine_stop(); quick_rewind = quick_take_from;
-            say("TRACK %d KEPT: B PLAYS IT BACK", v.rec_track + 1);
-            break;
-        }
-        {
-            int t = quick_next(&v);
-            if (t < 0) { say("ALL FOUR TRACKS ARE USED: Y FOR A NEW QUICK TAPE"); break; }
-            AudioStatus as; audio_status(&as);
-            quick_take_from = (long)v.pos; quick_rewind = -1;
-            engine_punch(t);
-            EngineView w; engine_view(&w);
-            if (w.rec_track != t) { say("CAN'T RECORD RIGHT NOW"); break; }
-            quick_taken |= 1 << t;
-            say(as.in_ok ? "RECORDING TRACK %d (A ENDS THE TAKE)" : "NO INPUT, SO IT'S SILENCE: IS THE ADAPTER IN? (TRACK %d)", t + 1);
-            nlog("quick: recording on track %d at %.2f s", t + 1, v.pos / acfg.rate);
-        }
-        break;
-    case B_B:
-        if (v.rec_track >= 0) { engine_stop(); quick_rewind = quick_take_from; say("TRACK %d KEPT: B PLAYS IT BACK", v.rec_track + 1); }
-        else if (v.playing) engine_stop();
-        else { quick_rewind = -1; engine_play(); }
-        break;
-    case B_X:
-        if (v.rec_track >= 0) { say("A ENDS THE TAKE FIRST"); break; }
-        if (!v.can_undo) { say("NOTHING TO UNDO YET"); break; }
-        engine_undo();
-        {
-            EngineView w; engine_view(&w);
-            if (w.undo_track >= 0) { if (w.undo_is_redo) quick_taken &= ~(1 << w.undo_track); else quick_taken |= 1 << w.undo_track; }
-            say("%s %s ON TRACK %d", w.undo_is_redo ? "UNDONE:" : "REDONE:", w.undo_what, w.undo_track + 1);
-        }
-        break;
-    case B_Y:
-        if (v.rec_track >= 0) { say("A ENDS THE TAKE FIRST"); break; }
-        if (tape_empty()) { say("THIS QUICK TAPE IS STILL BLANK"); break; }
-        quick_tape(1); quick_taken = 0;
-        say("A NEW QUICK TAPE: %s", cur.name);
-        break;
-    default: break;
-    }
-}
-
-
 static void repeatable(int b)
 {
-    if (quick) return;
     EngineView v; engine_view(&v);
     if (tab == TAB_BENCH) {
         if (b == B_LEFT || b == B_RIGHT) bench_move(b == B_RIGHT ? 1 : -1, clock_now() - held_t[b]);
@@ -1072,18 +818,6 @@ static void repeatable(int b)
             engine_bench_get(sel, &s);
             say("SPEED X%.2f (%+.2f SEMITONES)", powf(2.f, s.semi / 12.f), s.semi);
         }
-        return;
-    }
-    if (tab == TAB_WEATHER && (b == B_LEFT || b == B_RIGHT)) {
-        wx.amt[wx_row] = fminf(1.f, fmaxf(0.f, wx.amt[wx_row] + (b == B_RIGHT ? 0.02f : -0.02f)));
-        if (!wx.on && b == B_RIGHT) { wx.on = 1; say("THE WEATHER IS ON (A: CALM)"); }
-        mark();
-        return;
-    }
-    if (tab == TAB_FX && (b == B_UP || b == B_DOWN)) {
-        float *k = held[B_Y] ? &fxp.k2[fx_sel] : &fxp.k1[fx_sel];
-        *k = fminf(1.f, fmaxf(0.f, *k + (b == B_UP ? 0.02f : -0.02f)));
-        fx_changed();
         return;
     }
     if (tab == TAB_DECK || tab == TAB_MIXER) {
@@ -1164,7 +898,6 @@ static void tab_press(int b, double now)
             mark();
             break;
         case B_START:
-            loop_snap_ok = 1; loop_snap_stage = v.loop_stage; loop_snap_on = v.loop_on; loop_snap_in = v.loop_in; loop_snap_out = v.loop_out; loop_snap_t = now;
             engine_loop_mark();
             engine_view(&v);
             say(v.loop_stage == 1 ? "LOOP IN: START AGAIN AT THE END" : v.loop_stage == 2 ? "LOOPING" : "LOOP OFF");
@@ -1187,8 +920,8 @@ static void tab_press(int b, double now)
             break;
         case B_X:
             if (!s.on) { say("A FIRST: PUT TRACK %d ON THE BENCH", sel + 1); break; }
-            s.rev = (s.rev + 1) % 3; engine_bench_set(sel, &s);
-            say(s.rev == 2 ? "GRAINS: SCATTERED ROUND THE LOOP" : s.rev ? "BACKWARDS" : "FORWARDS");
+            s.rev = s.rev ? 0 : 1; engine_bench_set(sel, &s);
+            say(s.rev ? "BACKWARDS" : "FORWARDS");
             break;
         case B_START:
             if (!s.on) { say("NOTHING ON THE BENCH TO PRINT"); break; }
@@ -1201,71 +934,6 @@ static void tab_press(int b, double now)
         default: break;
         }
     } break;
-    case TAB_FX:
-        switch (b) {
-        case B_LEFT: fx_sel = (fx_sel + NPEDAL - 1) % NPEDAL; mark(); break;
-        case B_RIGHT: fx_sel = (fx_sel + 1) % NPEDAL; mark(); break;
-        case B_UP: case B_DOWN: repeatable(b); break;
-        case B_A: fxp.on[fx_sel] = !fxp.on[fx_sel]; fx_changed(); say("%s %s", PEDAL_NAMES[fx_sel], fxp.on[fx_sel] ? "ON" : "OFF"); break;
-        case B_X:
-            fxp.freeze = !fxp.freeze;
-            if (fxp.freeze) fxp.on[PD_SMEAR] = 1;
-            fx_changed();
-            say(fxp.freeze ? "FROZEN (X TO LET GO)" : "LET GO");
-            break;
-        case B_SELECT:
-            fx_pre = !fx_pre; engine_set_fx_pre(fx_pre); mark();
-            say(fx_pre ? "RACK BEFORE THE RECORD HEAD: TAKES GO ONTO TAPE WITH IT" : "RACK ON WHAT YOU HEAR: THE TAPE STAYS CLEAN");
-            break;
-        case B_START: outrec_toggle(); break;
-        default: break;
-        }
-        break;
-    case TAB_WEATHER:
-        switch (b) {
-        case B_UP: wx_row = (wx_row + NWX - 1) % NWX; break;
-        case B_DOWN: wx_row = (wx_row + 1) % NWX; break;
-        case B_LEFT: case B_RIGHT: repeatable(b); break;
-        case B_A:
-            wx.on = !wx.on;
-            if (!wx.on) wx_calm(&wx);
-            say(wx.on ? "THE WEATHER IS ON" : "CALM: EVERYTHING AS YOU SET IT");
-            mark();
-            break;
-        case B_Y: {
-            Scene s;
-            wx_capture(&s, &fxp);
-            int used[NTRK];
-            for (int k = 0; k < NTRK; k++) used[k] = v.used[k];
-            if (!wx_accident(&wx.rng, &s, used, v.len, acfg.rate, wx_last, sizeof(wx_last))) { say("NOTHING FOR AN ACCIDENT TO HAPPEN TO YET"); break; }
-            wx_push();
-            wx_set_scene(&s);
-            say("ACCIDENT: %s", wx_last);
-            nlog("accident: %s", wx_last);
-        } break;
-        case B_X:
-            if (!wx_hn) { say("NO ACCIDENTS TO UNDO"); break; }
-            wx_set_scene(&wx_hist[--wx_hn]);
-            snprintf(wx_last, sizeof(wx_last), "UNDONE");
-            say(wx_hn ? "UNDONE (X AGAIN FOR THE ONE BEFORE)" : "UNDONE: BACK TO BEFORE THE ACCIDENTS");
-            break;
-        case B_SELECT: {
-            if (!wx.on) { say("THE WEATHER IS CALM: NOTHING HAS DRIFTED"); break; }
-            WeatherNow now; wx_now(&wx, store_age(&cur), &now);
-            Scene s; wx_capture(&s, &fxp);
-            wx_keep(&wx, &now, &s);
-            wx_push();
-            wx_calm(&wx);
-            WeatherNow calm; wx_now(&wx, store_age(&cur), &calm);
-            engine_weather(&calm);
-            wx_set_scene(&s);
-            snprintf(wx_last, sizeof(wx_last), "KEPT THE DRIFT");
-            say("KEPT: THE DRIFT IS NOW YOUR SETTINGS (X UNDOES)");
-        } break;
-        case B_START: outrec_toggle(); break;
-        default: break;
-        }
-        break;
     case TAB_MIXER:
         switch (b) {
         case B_LEFT: case B_RIGHT:
@@ -1274,11 +942,7 @@ static void tab_press(int b, double now)
             break;
         case B_UP: case B_DOWN: repeatable(b); break;
         case B_A:
-            if (held[B_Y]) {
-                y_used = 1;
-                engine_set_fx_send(sel, !v.fx_send[sel]);
-                say(v.fx_send[sel] ? "TRACK %d STAYS DRY (THE RACK DOESN'T HEAR IT)" : "TRACK %d GOES THROUGH THE RACK", sel + 1);
-            } else engine_set_mute(sel, !v.mute[sel]);
+            engine_set_mute(sel, !v.mute[sel]);
             break;
         case B_X: engine_set_solo(sel, !v.solo[sel]); break;
         case B_Y: y_used = 0; break;
@@ -1372,10 +1036,6 @@ static void press(int b)
         }
         return;
     }
-    if ((b == B_START || b == B_SELECT) && held[B_START] && held[B_SELECT] && !guide_open && !cal_guard) {   /* SELECT + START: QUICK mode, and back */
-        chord(now);
-        return;
-    }
     if (menu_open) {
         swallow[b] = 1;
         if (b == B_UP) menu_row = (menu_row + M_COUNT - 1) % M_COUNT;
@@ -1392,7 +1052,7 @@ static void press(int b)
         else dmenu_open = 0;
         return;
     }
-    if (guide_open && !quick && (b == B_LEFT || b == B_RIGHT)) {   /* the other screens' pages */
+    if (guide_open && (b == B_LEFT || b == B_RIGHT)) {   /* the other screens' pages */
         guide_page = (guide_page + (b == B_RIGHT ? 1 : GUIDE_PAGES - 1)) % GUIDE_PAGES;
         swallow[b] = 1;
         return;
@@ -1417,12 +1077,6 @@ static void press(int b)
     }
     EngineView v; engine_view(&v);
 
-    if (quick) {   /* the stripped-down screen: A, B, X, Y (and MENU's help, L1/R1 to wind) */
-        if (b == B_MENU) menu_t = now;
-        else quick_press(b);
-        return;
-    }
-
     /* everywhere */
     if (b == B_B) { if (v.playing) engine_stop(); else engine_play(); return; }
     if (b == B_L2 || b == B_R2) {
@@ -1436,20 +1090,13 @@ static void press(int b)
     }
     if (b == B_MENU) { menu_t = now; return; }
 
-    /* SELECT, and START on FX and WEATHER, act when the button comes up, so SELECT + START can be told from either alone */
-    if ((b == B_SELECT && tab != TAB_SETUP) || (b == B_START && (tab == TAB_FX || tab == TAB_WEATHER))) { deferred[b] = 1; return; }
     tab_press(b, now);
 }
 
 static void release(int b)
 {
     held[b] = 0;
-    if (swallow[b]) { swallow[b] = 0; deferred[b] = 0; if (b == B_MENU) menu_t = 0; return; }
-    if (deferred[b]) {   /* SELECT (and START on FX, WEATHER) did nothing on the way down, in case the other one joined it */
-        deferred[b] = 0;
-        if (!pocket && !send_open && !menu_open && !dmenu_open && !guide_open && !cal_guard && !quick && !switch_want) tab_press(b, clock_now());
-        return;
-    }
+    if (swallow[b]) { swallow[b] = 0; if (b == B_MENU) menu_t = 0; return; }
     if (b == B_A && a_on_shelf) {
         a_on_shelf = 0;
         if (previewing) { preview_stop(); return; }
@@ -1470,7 +1117,6 @@ static void release(int b)
     }
     if (b == B_Y) y_used = 1;
     if (b == B_MENU && menu_t > 0 && clock_now() - menu_t < 1.0) {
-        if (quick) { guide_open = 1; guide_page = GUIDE_PAGES - 1; menu_t = 0; return; }   /* QUICK's own page */
         if (tab == TAB_DECK) { guide_open = 1; guide_page = 0; }   /* on the deck: what the buttons do */
         tab = TAB_DECK; mark();
     }
@@ -1582,7 +1228,6 @@ static void present(void)
     SDL_RenderPresent(g_ren);
 }
 
-int app_quick(void) { return quick; }   /* for the tests */
 
 static SDL_GameController *pad;
 static SDL_Joystick *joy;
@@ -1619,11 +1264,9 @@ int main(int argc, char **argv)
     setvbuf(stdout, NULL, _IOLBF, 0);
     nlog_open("ferric-log.txt");
     nlog("FERRIC %s", VERSION);
-    fx_defaults(&fxp);
-    wx_init(&wx, 1u);
     load_config();
     load_state();
-    fxp.freeze = 0;
+    shelf_sort = 0;
     if (strcmp(audio_driver, "auto") != 0) setenv("SDL_AUDIODRIVER", audio_driver, 1);
     if (out_key[0] && !strcmp(acfg.out_dev, "auto")) snprintf(acfg.out_dev, sizeof(acfg.out_dev), "%s", out_key);
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER | SDL_INIT_JOYSTICK) != 0) {
@@ -1660,7 +1303,13 @@ int main(int argc, char **argv)
     engine_set_monitor(monitor); engine_set_motor(motor); engine_set_rec_mode(rec_mode);
     engine_set_trigger(trig_db); engine_set_silence_stop(silence_s);
     engine_set_pair(pair_in); engine_set_click(click_mode, bpm);
-    engine_fx_set(&fxp); engine_set_fx_pre(fx_pre);
+    {   /* the rack and the weather are gone: everything as you set it, all pedals off */
+        FxParams off; fx_defaults(&off); for (int i = 0; i < NPEDAL; i++) off.on[i] = 0; off.freeze = 0;
+        engine_fx_set(&off); engine_set_fx_pre(0);
+        for (int k = 0; k < NTRK; k++) engine_set_fx_send(k, 0);
+        WeatherNow calm; memset(&calm, 0, sizeof(calm)); for (int k = 0; k < NTRK; k++) calm.vol[k] = 1.f;
+        engine_weather(&calm);
+    }
     store_init();
     if (!(tape_id > 0 && load_tape(tape_id))) new_tape();
     audio_start(&acfg);
@@ -1674,7 +1323,6 @@ int main(int argc, char **argv)
     splash_on = 0;
     if (!seen_guide) guide_open = 1;
 
-    wx.rng = (uint32_t)time(NULL) | 1u;
     double last = clock_now();
     int last_cal = CAL_IDLE;
     last_save = last;
@@ -1692,17 +1340,11 @@ int main(int argc, char **argv)
         EngineView v;
         engine_view(&v);
 
-        /* a file sent from the iPad becomes a tape; QUICK mode: swap over, rewind after a take */
+        /* a file sent from the iPad becomes a tape */
         if (send_open && send_on()) { SendUpload up; if (send_receive_take(&up)) { take_upload(&up); engine_view(&v); } }
-        if (switch_want && now - switch_t > 0.25 && v.rec_track < 0) {
-            switch_want = 0;
-            if (quick) quick_leave(); else quick_enter();
-            engine_view(&v);
-        }
-        if (quick_rewind >= 0 && v.rec_track < 0 && !v.playing) { engine_locate((double)quick_rewind); quick_rewind = -1; engine_view(&v); }
-        {   /* QUICK records one input onto the next track, whatever INPUTS says */
+        {
             static int pair_applied = -1;
-            int want = quick ? 0 : pair_in;
+            int want = pair_in;
             if (want != pair_applied && v.rec_track < 0) { engine_set_pair(want); pair_applied = want; }
         }
 
@@ -1722,10 +1364,6 @@ int main(int argc, char **argv)
         if (cur_latency < 0) cur_latency = 0;
         engine_set_latency(cur_latency);
 
-        /* the weather, and the tape wearing as it plays */
-        wx_step(&wx, dt);
-        { float d = 0.f; for (int k = 0; k < NTRK; k++) if (v.drop[k] > d) d = v.drop[k]; wx_note_drop(&wx, d); }
-        { WeatherNow wn; wx_now(&wx, store_age(&cur), &wn); engine_weather(&wn); }
         if (v.playing && v.speed > 0.f && dt < 0.5) {
             static float worn_unsaved;
             cur.worn += (float)(dt / 60.0) * fminf(v.speed, 1.f);
@@ -1737,12 +1375,11 @@ int main(int argc, char **argv)
         pending_tracks |= engine_take_dirty();
         if (engine_meta_dirty()) pending_meta = 1;
         if (v.playing && !was_playing && !played_this_load) { played_this_load = 1; cur.plays++; cur.touched = (long)time(NULL); pending_meta = 1; }
-        if (orf) { or_drain(); if (now - or_hdr_t > 10.0) { or_header(); fflush(orf); or_hdr_t = now; } }
         if (previewing && !v.previewing) previewing = 0;
         was_playing = v.playing;
         if (!store_busy()) {
-            /* QUICK saves as soon as a take is done; the full deck waits for the tape to stop (or 45 s) */
-            if ((pending_tracks || pending_meta) && v.rec_track < 0 && (quick ? now - last_save > 1.5 : (!v.playing || now - last_save > 45.0))) save_now();
+            /* saves wait for the tape to stop (or 45 s) */
+            if ((pending_tracks || pending_meta) && v.rec_track < 0 && (!v.playing || now - last_save > 45.0)) save_now();
             else if (export_after_save) { export_after_save = 0; store_capture(&cur); store_export(&cur); }
         }
         {
@@ -1787,8 +1424,6 @@ int main(int argc, char **argv)
         u.confirm = confirm_what ? confirm_text : NULL;
         for (int k = 0; k < NTRK; k++) engine_bench_get(k, &u.bench[k]);
         u.bench_handle = bench_handle;
-        u.fx = fxp; u.fx_sel = fx_sel; u.knob2 = held[B_Y];
-        u.wx = &wx; u.wx_row = wx_row; u.wx_last = wx_last; u.wx_undo_n = wx_hn;
         float ta = (float)(3.0 - (now - toast_t));
         u.toast = toast; u.toast_a = ta > 1.f ? 1.f : ta < 0.f ? 0.f : ta;
         static double next_bat; static int bat = -1, chg;
@@ -1811,10 +1446,8 @@ int main(int argc, char **argv)
             snprintf(u.send_recv_name, sizeof(u.send_recv_name), "%s", ss.recv_name);
             u.send_recv_msg = ss.recv_going ? "" : recv_msg; u.send_recv_bad = recv_bad;
         }
-        u.quick = quick; u.quick_next = quick ? quick_next(&v) : -1;
         u.first_time = !seen_guide;
         u.latency_guessed = latency_guessed;
-        u.outrec = orf != NULL; u.outrec_secs = (double)or_frames / acfg.rate;
         u.pocket = pocket;
         u.menu_open = menu_open; u.menu_row = menu_row; u.menu_n = M_COUNT;
         for (int i = 0; i < M_COUNT; i++) u.menu_items[i] = MENU_ITEMS[i];
@@ -1837,7 +1470,6 @@ int main(int argc, char **argv)
     }
 
     nlog("leaving");
-    if (orf) outrec_toggle();
     engine_stop();
     SDL_Delay(120);
     save_now();

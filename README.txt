@@ -1,4 +1,4 @@
-FERRIC 0.4.0 - a four track tape recorder for the TrimUI Brick Pro.
+FERRIC 0.5.0 - a four track tape recorder for the TrimUI Brick Pro.
 
 Plug your synth into the USB adapter, record up to four tracks on a tape,
 loop any part of it, and keep every tape on a shelf.
@@ -22,7 +22,7 @@ until you do, so the cable can't howl.
 
 EVERYWHERE
 B             play / stop
-L2 / R2       change screen: DECK, BENCH, FX, WEATHER, MIXER, SHELF, SETUP
+L2 / R2       change screen: DECK, BENCH, MIXER, SHELF, SETUP
 MENU          back to the DECK. On the DECK: what the buttons do, a page for each
               screen (Left/Right turns the pages). Hold to quit; your tape is saved.
 To close FERRIC: SETUP > QUIT FERRIC, press A twice (or hold MENU).
@@ -51,8 +51,7 @@ SELECT        TAPE TOOLS:
                 WHAT THE BUTTONS DO
 L1 / R1       tap: jump back / forward (start, zero, loop points, end of tape)
               hold: rewind / wind forward
-Under the meters, one quiet line shows only what's on: FX (and how many pedals),
-WEATHER, the click's tempo, and FREEZE in red. Nothing on: nothing shown.
+Under the meters, the click's tempo shows while the click is on.
 
 BENCH  (tape-loop edits on the track chosen on the DECK)
 A             put the track on the bench: it loops on its own (the deck loop, or
@@ -62,7 +61,7 @@ L1 / R1       choose what Left/Right moves: START edge, END edge, or SPLICE
 Left / Right  move it (hold to go faster)
 Up / Down     varispeed: pitch moves with speed, like real tape
 Y             1/2 speed, double speed, normal
-X             forwards / backwards / GRAINS (short pieces scattered round the loop)
+X             forwards / backwards
 START         print it onto the track (press twice): along the whole tape, or
               into the deck loop if one is on. X on the DECK undoes it.
 SELECT        clear the bench for this track
@@ -70,36 +69,11 @@ Benched tracks loop at their own lengths and speeds while the tape rolls, so
 they drift against each other. L1 on the DECK (back to the start) lines them
 all up again. A track on the bench can't be recorded on: print it or take it off.
 
-FX  (six pedals: SATURATE, WOW, ECHO, SMEAR, DECAY, HISS)
-Left / Right  choose a pedal      A        on / off
-Up / Down     its first knob      Hold Y + Up / Down   its second knob
-X             FREEZE: the SMEAR pedal holds what it hears (X again lets go)
-SELECT        where the rack sits: on what you hear (the tape stays clean,
-              mixdowns include it) or before the record head (takes go onto
-              tape through it)
-START         TAPE WHAT YOU HEAR: everything, drift and accidents included, goes
-              into a stereo WAV in mixdowns/ (START again to stop). Bring it back
-              onto a track from SETUP > BRING IN A WAV.
-
-WEATHER  (chance, on purpose)
-Up / Down     choose: SPEED (bench loops wander), KNOBS (pedals turn themselves),
-              LEVELS (tracks swell and fade), DROPOUTS, WEAR (old tapes sound old)
-Left / Right  how much
-A             weather on / calm
-Y             ACCIDENT: a few things go differently (bench loops, pedals, pans,
-              mutes). Nothing recorded is ever touched.
-X             undo the last accident (again for the ones before, up to 16)
-SELECT        KEEP: the drift as it is now becomes your settings (X undoes)
-START         tape what you hear (as on the FX screen)
-The drift rides on top of your settings and is never saved into them.
-Mixdowns include the dropouts and wear, not the drift.
-
 MIXER
 Up / Down     level
 Tap Y         choose a knob: PAN, HIGH EQ (10 kHz), LOW EQ (100 Hz)
 Hold Y + Left / Right   turn it (EQ: up to 12 dB either way; bounces include it)
 A             mute       X                       solo
-Hold Y + A    this track goes through the rack (FX) or stays dry (DRY)
 START         bounce: mix the other playing tracks onto this one (press twice)
 SELECT        TAPE TOOLS, the same as on the DECK (CLEAR TRACK is there)
 
@@ -110,21 +84,15 @@ Hold A        a quick listen (20 s from its loop or start), the deck stays as it
 Y             a new blank tape
 X             a new name for it
 SELECT        more: COPY THIS TAPE (try something wild on the copy), MIX IT DOWN
-              to a stereo WAV, THE OLD NAME BACK, BRING BACK THE LAST ERASED,
-              SORT newest first or last played first
+              to a stereo WAV, BRING BACK THE LAST ERASED
 START         take it off the shelf (press twice; it goes to erased/, never deleted)
 
 Tapes wear as they're played: on the shelf the labels yellow, the shells
-scuff, corners peel. With WEAR turned up, worn tapes sound it too.
+scuff, corners peel.
 
 SETUP also has
-A ON THE DECK  ARMS (waits for sound, the default) or RECORDS NOW (the old way:
-              A starts recording straight away and the tape keeps playing after).
 SOUND STARTS A TAKE AT  how loud the first sound has to be. Set it just above
               the hiss you see on the IN meter when nothing plays (the red line).
-STOP AFTER SILENCE  NEVER (only A or B ends a take: best for drones), or a take
-              started by a sound ends by itself after that many seconds of quiet,
-              and the quiet tail is trimmed off (the last note's fade is kept).
 INPUTS        ONE, or TWO: the left input onto the chosen track and the right onto
               its partner (1+2 or 3+4), both at once, like the Porta One. For a
               stereo synth, or a synth and a pedal chain. X undoes both.
@@ -133,16 +101,23 @@ CLICK         a click in your headphones, never recorded: OFF, WHILE ARMED (it
               the tape plays). The DECK shows the tempo while it's on.
 TEMPO         the click's speed, 40-240 BPM.
 ADVANCED      the rarely needed settings are folded away: A (or Left/Right) shows or
-              hides them. LATENCY nudges the measured delay (half a millisecond a
+              hides them. A ON THE DECK, STOP AFTER SILENCE and ADD-ON TAKES KEEP
+              (how much of the old take stays under an ADD take) are here. So are
+              LATENCY, which nudges the measured delay (half a millisecond a
               step), TAPE MOTOR is REAL (wind-up) or INSTANT, LONGEST TAPE is how
               much room each tape has (5-30 minutes, from the next time FERRIC opens).
+  A ON THE DECK  ARMS (waits for sound, the default) or RECORDS NOW (the old way:
+              A starts recording straight away and the tape keeps playing after).
+  STOP AFTER SILENCE  NEVER (only A or B ends a take: best for drones), or a take
+              started by a sound ends by itself after that many seconds of quiet,
+              and the quiet tail is trimmed off (the last note's fade is kept).
 BRING IN A WAV  WAV (8/16/24/32-bit or float) and AIFF files from bring-in/ (and your
-              mixdowns and taped output); stereo is mixed to mono, any sample rate:
+              mixdowns); stereo is mixed to mono, any sample rate:
               Left/Right chooses, A lays it on the track chosen on the DECK from
               where the tape is. X on the DECK undoes it.
 SEND OVER WI-FI  A: a code to scan with your iPad or phone's camera (same Wi-Fi;
-              a phone's hotspot works anywhere). The page lists your mixdowns and
-              taped output, and each tape's tracks as WAVs: tap Download and it
+              a phone's hotspot works anywhere). The page lists your mixdowns,
+              and each tape's tracks as WAVs: tap Download and it
               lands in the Files app. It only exists while that screen is open,
               only sends, and nothing goes out to the internet. B closes it, Y
               looks through the card again. (Mix a tape down first for one stereo
@@ -159,25 +134,16 @@ LOOK          how FERRIC looks: PORTA ONE (charcoal), PORTASTUDIO (cream),
               CYANOTYPE (blueprint blue) or OXIDE (amber glow). Left/Right changes
               it at once; FERRIC remembers.
 
-QUICK MODE
-Press SELECT + START together for a stripped-down four-track: A records on the
-next empty track (A again ends the take and the tape winds back), B plays or
-stops, X undoes (again to redo), Y starts a new QUICK tape, L1/R1 jump or wind,
-MENU shows help. Inputs go to one track at a time. Everything saves itself on a
-tape named QUICK (they sit on the SHELF). SELECT + START again goes back to full
-FERRIC, on the tape and screen you left (a take in progress is ended first).
-
 SAVING
 A blank tape you never record on doesn't clutter the shelf. Tapes save themselves whenever the tape stops, and every 45 seconds while it
-plays. Each tape keeps its own sound too: the pedals, where the rack sits, the weather
-and which tracks are dry come back when you load it. Each tape is a folder in tapes/ with its four tracks as WAV files, so you
+plays. Each tape is a folder in tapes/ with its four tracks as WAV files, so you
 can copy them to a computer and keep working in a DAW.
 
 If something goes wrong, ferric-log.txt and launch-log.txt in this folder say what.
 
 FOR TINKERING
-make sim     the tape machine on a PC: timing, loops, undo, saving, weather, every screen
+make sim     the tape machine on a PC: timing, loops, undo, saving, every screen
 make brick   the whole app on a pretend Brick: a first session, a second launch,
              a run with no adapter that records until the tape is full, and a
-             run of Quick mode and receiving a WAV over the Wi-Fi page
+             run receiving a WAV over the Wi-Fi page
 Both run on every push (GitHub Actions) before the Brick build.
