@@ -1058,7 +1058,7 @@ static void backdrop_end(void)
             int dk = THEME == 3 && (q & 0x100) ? -k : k;   /* the moulding: specks both ways */
             uint32_t v = p[i];
             int r = (int)((v >> 16) & 255) - dk, g = (int)((v >> 8) & 255) - dk, b = (int)(v & 255) - dk;
-            if (r > 255) r = 255; if (g > 255) g = 255; if (b > 255) b = 255;
+            r = r > 255 ? 255 : r; g = g > 255 ? 255 : g; b = b > 255 ? 255 : b;
             p[i] = 0xFF000000u | (uint32_t)(r < 0 ? 0 : r) << 16 | (uint32_t)(g < 0 ? 0 : g) << 8 | (uint32_t)(b < 0 ? 0 : b);
         }
     }
