@@ -484,7 +484,11 @@ static const Step RUN1[] = {
     { 88.6, K_CHECK, 0, 0, NULL, c_awake },
     { 88.8, K_TAP, L_B, 0, NULL, NULL },
     { 89.0, K_TAP, L_MENU, 0, NULL, NULL },
-    { 89.5, K_HOLD, L_MENU, 1.6, NULL, NULL },           /* hold MENU: quit */
+    { 89.3, K_TABS, 6, 0, NULL, NULL },                  /* SETUP: QUIT FERRIC (two rows down from POCKET MODE) */
+    { 89.9, K_TAP, L_DOWN, 0, NULL, NULL }, { 90.05, K_TAP, L_DOWN, 0, NULL, NULL },
+    { 90.3, K_TAP, L_A, 0, NULL, NULL },
+    { 90.5, K_SHOT, 0, 0, "26-quit", NULL },
+    { 90.7, K_TAP, L_A, 0, NULL, NULL },                 /* yes: it closes, saving first */
     { 100.0, K_QUIT, 0, 0, NULL, NULL },
 };
 

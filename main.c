@@ -322,9 +322,9 @@ static void load_pad(void)
 }
 
 /* ---------- setup ---------- */
-enum { S_GAIN, S_MONITOR, S_LATENCY, S_MEASURE, S_KEEP, S_MOTOR, S_OUTPUT, S_LEVEL, S_LONGEST, S_IMPORT, S_POCKET, S_GUIDE, S_COUNT };
+enum { S_GAIN, S_MONITOR, S_LATENCY, S_MEASURE, S_KEEP, S_MOTOR, S_OUTPUT, S_LEVEL, S_LONGEST, S_IMPORT, S_POCKET, S_GUIDE, S_QUIT, S_COUNT };
 static const char *SETUP_NAMES[S_COUNT] = { "INPUT GAIN", "HEAR THE INPUT", "LATENCY", "MEASURE LATENCY", "ADD-ON TAKES KEEP",
-                                            "TAPE MOTOR", "OUTPUT", "LEVEL", "LONGEST TAPE", "BRING IN A WAV", "POCKET MODE", "QUICK GUIDE" };
+                                            "TAPE MOTOR", "OUTPUT", "LEVEL", "LONGEST TAPE", "BRING IN A WAV", "POCKET MODE", "QUICK GUIDE", "QUIT FERRIC" };
 static const char *SETUP_HELP[S_COUNT] = {
     "HOW LOUD YOUR SYNTH COMES IN. WATCH THE IN METER ON THE DECK: LOUD, BUT NOT RED.",
     "ALWAYS: YOUR SYNTH IS HEARD THROUGH THE BRICK ALL THE TIME. WHILE RECORDING: ONLY DURING A TAKE. OFF: IF YOU HEAR IT ANOTHER WAY (A MIXER).",
@@ -338,6 +338,7 @@ static const char *SETUP_HELP[S_COUNT] = {
     "PUT 16-BIT WAVS IN THE BRING-IN FOLDER (YOUR TAPED OUTPUT AND MIXDOWNS ARE LISTED TOO). LEFT/RIGHT CHOOSES ONE, A LAYS IT ON THE TRACK CHOSEN ON THE DECK, FROM WHERE THE TAPE IS. X ON THE DECK UNDOES IT.",
     "PRESS A: THE SCREEN GOES DARK AND THE BUTTONS LOCK, SO A LONG TAKE IN A BAG OR POCKET IS SAFE. EVERYTHING KEEPS RUNNING. HOLD L1 + R1 TOGETHER TO WAKE IT.",
     "PRESS A FOR THE ONE-PAGE GUIDE TO THE BUTTONS.",
+    "PRESS A TWICE TO CLOSE FERRIC. YOUR TAPE IS SAVED FIRST. (HOLDING MENU FOR A SECOND DOES THE SAME.)",
 };
 static int setup_row;
 static long cur_latency;
@@ -364,6 +365,7 @@ static void setup_value(int i, char *o, int n)
     case S_IMPORT: snprintf(o, (size_t)n, "%.38s", nwavs ? strchr(wavs[wav_sel], '/') + 1 : "NONE FOUND"); break;
     case S_POCKET: snprintf(o, (size_t)n, "PRESS A"); break;
     case S_GUIDE: snprintf(o, (size_t)n, "PRESS A"); break;
+    case S_QUIT: snprintf(o, (size_t)n, "PRESS A"); break;
     }
 }
 
@@ -393,7 +395,7 @@ static void setup_change(int dir)
 }
 
 /* ---------- asking before something big ---------- */
-enum { C_NONE, C_BOUNCE, C_CLEAR, C_ERASE, C_PRINT, C_MIX };
+enum { C_NONE, C_BOUNCE, C_CLEAR, C_ERASE, C_PRINT, C_MIX, C_QUIT };
 static int confirm_what, confirm_btn;
 static double confirm_t;
 static char confirm_text[96];
@@ -420,6 +422,8 @@ static void do_confirmed(void)
     } else if (w == C_CLEAR) {
         engine_clear(sel);
         say("TRACK %d CLEARED (X ON THE DECK TO UNDO)", sel + 1);
+    } else if (w == C_QUIT) {
+        running = 0;
     } else if (w == C_MIX && shelf_sel < shelf_n) {
         if (!load_tape(shelf_list[shelf_sel].id)) { say("CAN'T READ THAT TAPE"); return; }
         save_now();
@@ -905,10 +909,11 @@ static void press(int b)
         switch (b) {
         case B_UP: setup_row = (setup_row + S_COUNT - 1) % S_COUNT; break;
         case B_DOWN: setup_row = (setup_row + 1) % S_COUNT; break;
-        case B_LEFT: case B_RIGHT: if (setup_row != S_MEASURE && setup_row != S_GUIDE) setup_change(b == B_RIGHT ? 1 : -1); break;
+        case B_LEFT: case B_RIGHT: if (setup_row != S_MEASURE && setup_row != S_GUIDE && setup_row != S_QUIT) setup_change(b == B_RIGHT ? 1 : -1); break;
         case B_A:
             if (setup_row == S_MEASURE) { engine_set_monitor(MON_OFF); engine_calibrate(); say("LISTENING FOR THE CLICKS..."); }
             if (setup_row == S_GUIDE) guide_open = 1;
+            if (setup_row == S_QUIT) ask(C_QUIT, B_A, "CLOSE FERRIC? A AGAIN (YOUR TAPE IS SAVED)");
             if (setup_row == S_POCKET) { pocket = 1; swallow[b] = 1; }
             if (setup_row == S_IMPORT) {
                 scan_wavs();

@@ -23,6 +23,7 @@ EVERYWHERE
 B             play / stop
 L2 / R2       change screen: DECK, BENCH, FX, WEATHER, MIXER, SHELF, SETUP
 MENU          back to the DECK (hold to quit; your tape is saved)
+To close FERRIC: SETUP > QUIT FERRIC, press A twice (or hold MENU).
 
 DECK
 Left / Right  choose a track (1-4)
