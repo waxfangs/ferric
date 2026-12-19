@@ -41,7 +41,7 @@ static int max_minutes = 12;
 /* kept between runs (state.txt) */
 static int tab = TAB_DECK, sel = 0, tape_id = 0;
 static float in_gain_db = 0.f, level_db = 0.f, add_keep = 1.f;
-static int monitor = MON_ALWAYS, motor = 1, rec_mode = MODE_REPLACE;
+static int monitor = MON_ALWAYS, rec_mode = MODE_REPLACE;
 static int rec_wait = 1;                    /* A arms the track and the first sound starts the take (0: A records straight away) */
 static float trig_db = -40.f, silence_s;
 static int pair_in;                         /* INPUTS: left and right onto two tracks */
@@ -114,7 +114,6 @@ static void load_state(void)
         else if (!strcmp(k, "level")) level_db = (float)atof(v);
         else if (!strcmp(k, "add_keep")) add_keep = (float)atof(v);
         else if (!strcmp(k, "monitor")) monitor = atoi(v);
-        else if (!strcmp(k, "motor")) motor = atoi(v);
         else if (!strcmp(k, "rec_mode")) rec_mode = atoi(v);
         else if (!strcmp(k, "rec_wait")) rec_wait = atoi(v) ? 1 : 0;
         else if (!strcmp(k, "trigger")) trig_db = fminf(-12.f, fmaxf(-60.f, (float)atof(v)));
@@ -142,9 +141,9 @@ static void save_state(void)
 {
     FILE *f = fopen("state.txt.tmp", "w");
     if (!f) return;
-    fprintf(f, "tab %d\ntrack %d\ntape %d\nin_gain %.1f\nlevel %.1f\nadd_keep %.2f\nmonitor %d\nmotor %d\nrec_mode %d\n"
+    fprintf(f, "tab %d\ntrack %d\ntape %d\nin_gain %.1f\nlevel %.1f\nadd_keep %.2f\nmonitor %d\nrec_mode %d\n"
                "cal_frames %ld\ncal_cushion %ld\ntrim %ld\nlongest %d\nseen_guide %d\n",
-            tab, sel, tape_id, in_gain_db, level_db, add_keep, monitor, motor, rec_mode, cal_frames, cal_cushion, trim, max_minutes, seen_guide);
+            tab, sel, tape_id, in_gain_db, level_db, add_keep, monitor, rec_mode, cal_frames, cal_cushion, trim, max_minutes, seen_guide);
     if (out_key[0]) fprintf(f, "output %s\n", out_key);
     fprintf(f, "look %d\n", look);
     fprintf(f, "rec_wait %d\ntrigger %.0f\nsilence %.0f\n", rec_wait, trig_db, silence_s);
@@ -433,9 +432,9 @@ static void take_upload(const SendUpload *up)
 }
 
 /* ---------- setup ---------- */
-enum { S_GAIN, S_MONITOR, S_INPUTS, S_RECORD, S_TRIGGER, S_SILENCE, S_CLICK, S_TEMPO, S_LATENCY, S_MEASURE, S_KEEP, S_MOTOR, S_OUTPUT, S_LEVEL, S_LONGEST, S_IMPORT, S_SEND, S_POCKET, S_LOOK, S_GUIDE, S_QUIT, S_ADVANCED, S_COUNT };
+enum { S_GAIN, S_MONITOR, S_INPUTS, S_RECORD, S_TRIGGER, S_SILENCE, S_CLICK, S_TEMPO, S_LATENCY, S_MEASURE, S_KEEP, S_OUTPUT, S_LEVEL, S_LONGEST, S_IMPORT, S_SEND, S_POCKET, S_LOOK, S_GUIDE, S_QUIT, S_ADVANCED, S_COUNT };
 static const char *SETUP_NAMES[S_COUNT] = { "INPUT GAIN", "HEAR THE INPUT", "INPUTS", "A ON THE DECK", "SOUND STARTS A TAKE AT", "STOP AFTER SILENCE", "CLICK", "TEMPO", "LATENCY", "MEASURE LATENCY", "ADD-ON TAKES KEEP",
-                                            "TAPE MOTOR", "OUTPUT", "LEVEL", "LONGEST TAPE", "BRING IN A WAV", "SEND OVER WI-FI", "POCKET MODE", "LOOK", "QUICK GUIDE", "QUIT FERRIC", "ADVANCED" };
+                                            "OUTPUT", "LEVEL", "LONGEST TAPE", "BRING IN A WAV", "SEND OVER WI-FI", "POCKET MODE", "LOOK", "QUICK GUIDE", "QUIT FERRIC", "ADVANCED" };
 static const char *SETUP_HELP[S_COUNT] = {
     "HOW LOUD YOUR SYNTH COMES IN. WATCH THE IN METER ON THE DECK: LOUD, BUT NOT RED.",
     "ALWAYS: YOUR SYNTH IS HEARD THROUGH THE BRICK ALL THE TIME. WHILE RECORDING: ONLY DURING A TAKE. OFF: IF YOU HEAR IT ANOTHER WAY (A MIXER).",
@@ -447,8 +446,7 @@ static const char *SETUP_HELP[S_COUNT] = {
     "HOW FAST THE CLICK GOES, IN BEATS A MINUTE. HOLD LEFT/RIGHT TO MOVE QUICKLY.",
     "HOW LONG SOUND TAKES TO GO OUT AND COME BACK IN. TAKES ARE MOVED BACK BY THIS MUCH SO THEY LINE UP. LEFT/RIGHT NUDGES IT IF TAKES FEEL EARLY OR LATE.",
     "PATCH A CABLE FROM THE ADAPTER'S OUTPUT TO ITS INPUT, TURN THE VOLUME UP, THEN PRESS A. FERRIC CLICKS SIX TIMES AND LISTENS FOR THEM, SO TAKES LAND EXACTLY IN TIME. ONCE IS ENOUGH.",
-    "IN ADD-ON MODE (Y ON THE DECK), EACH PASS OF A LOOP KEEPS THIS MUCH OF WHAT WAS THERE. BELOW 100% THE OLD LAYERS SLOWLY FADE AWAY, LIKE A TAPE DELAY.",
-    "REAL: THE TAPE TAKES A MOMENT TO GET UP TO SPEED AND TO STOP. INSTANT: NO WIND-UP.",
+    "IN ADD-ON MODE (TAPE TOOLS > TAKES), EACH PASS OF A LOOP KEEPS THIS MUCH OF WHAT WAS THERE. BELOW 100% THE OLD LAYERS SLOWLY FADE AWAY, LIKE A TAPE DELAY.",
     "WHERE THE SOUND GOES: THE USB ADAPTER OR THE BRICK'S OWN JACK.",
     "THE OVERALL VOLUME. THROUGH A USB ADAPTER, THE BRICK'S VOLUME BUTTONS TURN THIS TOO.",
     "HOW MUCH ROOM EACH TAPE HAS. LONGER TAPES USE MORE MEMORY. TAKES EFFECT THE NEXT TIME FERRIC OPENS.",
@@ -458,7 +456,7 @@ static const char *SETUP_HELP[S_COUNT] = {
     "HOW FERRIC LOOKS: PORTA ONE (CHARCOAL), PORTASTUDIO (CREAM), CYANOTYPE (BLUEPRINT BLUE) OR OXIDE (AMBER GLOW). LEFT/RIGHT CHANGES IT AT ONCE AND FERRIC REMEMBERS.",
     "PRESS A FOR THE ONE-PAGE GUIDE TO THE BUTTONS.",
     "PRESS A TWICE TO CLOSE FERRIC. YOUR TAPE IS SAVED FIRST. (HOLDING MENU FOR A SECOND DOES THE SAME.)",
-    "PRESS A (OR LEFT/RIGHT) TO SHOW OR HIDE THE RARELY NEEDED SETTINGS: A ON THE DECK, STOP AFTER SILENCE, ADD-ON TAKES KEEP, LATENCY, TAPE MOTOR AND LONGEST TAPE.",
+    "PRESS A (OR LEFT/RIGHT) TO SHOW OR HIDE THE RARELY NEEDED SETTINGS: A ON THE DECK, STOP AFTER SILENCE, ADD-ON TAKES KEEP, LATENCY AND LONGEST TAPE.",
 };
 static int setup_row = S_INPUTS, setup_pos;   /* setup_row: which setting; setup_pos: where it sits on the screen */
 /* grouped: recording, timing, the tape, the sound out, FERRIC itself */
@@ -467,11 +465,11 @@ static const int SETUP_ORDER[S_COUNT] = { S_INPUTS, S_GAIN, S_MONITOR, S_TRIGGER
                                           S_IMPORT, S_SEND,
                                           S_OUTPUT, S_LEVEL,
                                           S_POCKET, S_LOOK, S_GUIDE,
-                                          S_ADVANCED, S_RECORD, S_SILENCE, S_KEEP, S_LATENCY, S_MOTOR, S_LONGEST,
+                                          S_ADVANCED, S_RECORD, S_SILENCE, S_KEEP, S_LATENCY, S_LONGEST,
                                           S_QUIT };
 /* the rarely used settings stay folded away behind ADVANCED until you open it */
 static int adv_open;
-static int setup_is_adv(int r) { return r == S_RECORD || r == S_SILENCE || r == S_KEEP || r == S_LATENCY || r == S_MOTOR || r == S_LONGEST; }
+static int setup_is_adv(int r) { return r == S_RECORD || r == S_SILENCE || r == S_KEEP || r == S_LATENCY || r == S_LONGEST; }
 static int setup_vis[S_COUNT], setup_nvis;   /* the rows on show, in order (indexes into SETUP_ORDER) */
 static void setup_rebuild(void)
 {
@@ -502,7 +500,6 @@ static void setup_value(int i, char *o, int n)
         snprintf(o, (size_t)n, "%s", v.cal_state == CAL_RUNNING ? "LISTENING..." : v.cal_state == CAL_FAILED ? "NOT HEARD: PRESS A" : "PRESS A");
     } break;
     case S_KEEP: snprintf(o, (size_t)n, "%.0f%%", add_keep * 100.f); break;
-    case S_MOTOR: snprintf(o, (size_t)n, "%s", motor ? "REAL" : "INSTANT"); break;
     case S_OUTPUT: { AudioStatus as; audio_status(&as); snprintf(o, (size_t)n, "%s", as.out_ok ? as.out_label : "NONE"); } break;
     case S_LEVEL: snprintf(o, (size_t)n, "%+.0f DB", level_db); break;
     case S_LONGEST: snprintf(o, (size_t)n, "%d MIN", max_minutes); break;
@@ -539,7 +536,6 @@ static void setup_change(int dir)
     } break;
     case S_LATENCY: trim += dir * (acfg.rate / 2000); break;   /* half a millisecond */
     case S_KEEP: add_keep = fminf(1.f, fmaxf(0.5f, add_keep + dir * 0.05f)); engine_set_add_keep(add_keep); break;
-    case S_MOTOR: motor = !motor; engine_set_motor(motor); break;
     case S_OUTPUT: {
         OutChoice o[MAX_OUTS];
         int n = audio_outputs(o, MAX_OUTS);
@@ -1335,7 +1331,7 @@ int main(int argc, char **argv)
     if (!engine_init(acfg.rate, max_minutes)) { nlog("not enough memory for %d minute tapes", max_minutes); return 1; }
     engine_set_lock(audio_lock, audio_unlock);
     engine_set_in_gain(in_gain_db); engine_set_level(level_db); engine_set_add_keep(add_keep);
-    engine_set_monitor(monitor); engine_set_motor(motor); engine_set_rec_mode(rec_mode);
+    engine_set_monitor(monitor); engine_set_rec_mode(rec_mode);
     engine_set_trigger(trig_db); engine_set_silence_stop(silence_s);
     engine_set_pair(pair_in); engine_set_click(click_mode, bpm);
     store_init();

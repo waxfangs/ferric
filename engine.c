@@ -21,7 +21,7 @@ static void unlock(void) { if (ulk) ulk(); }
 /* transport */
 static double pos;
 static float speed;
-static int playing, shuttle_dir, motor_real = 1;
+static int playing, shuttle_dir;
 static float shuttle_spd;   /* the stick's scrub: how fast (0: the buttons' full wind) */
 static long stop_pending;           /* keep running this long to catch the end of a take */
 static long len;
@@ -320,7 +320,7 @@ static void finish(void)
 
 void engine_process(float *l, float *r, int n)
 {
-    const float play_step = motor_real ? 1.f / (0.12f * (float)RATE) : 1.f;
+    const float play_step = 1.f / (0.004f * (float)RATE);   /* up to speed (and stopped) in 4 ms: no glide, no click */
     const float wind_step = 24.f / (float)RATE;    /* up to winding speed in about half a second */
     const float env_k = 1.f - 1.f / (0.4f * (float)RATE);
     const long xf = RATE / 100;
@@ -398,6 +398,7 @@ void engine_process(float *l, float *r, int n)
                 ol += v * gl[t]; orr += v * gr[t];
             }
             float as = fabsf(speed);
+            if (as < 1.f) { ol *= as; orr *= as; }   /* the 4 ms start and stop fade in and out with it */
             if (as > 1.2f) {   /* winding: the squeal, softer and duller */
                 float g = 1.f / (1.f + 0.35f * (as - 1.f));
                 float k = 0.25f;
@@ -870,7 +871,6 @@ void engine_set_add_keep(float k) { lock(); add_keep = k < 0 ? 0 : k > 1 ? 1 : k
 void engine_set_monitor(int m) { lock(); monitor = m; unlock(); }
 void engine_set_in_gain(float db) { lock(); in_gain = powf(10.f, db / 20.f); unlock(); }
 void engine_set_level(float db) { lock(); level = powf(10.f, db / 20.f); unlock(); }
-void engine_set_motor(int real) { lock(); motor_real = real; unlock(); }
 void engine_set_latency(long s) { lock(); if (cal_state != CAL_RUNNING && rec_trk < 0) latency = s < 0 ? 0 : s; unlock(); }
 
 void engine_calibrate(void)

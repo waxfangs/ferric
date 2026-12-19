@@ -117,7 +117,6 @@ void engine_set_add_keep(float k);  /* in ADD mode, how much of the old sound st
 void engine_set_monitor(int m);
 void engine_set_in_gain(float db);
 void engine_set_level(float db);
-void engine_set_motor(int real);    /* the tape takes a moment to get up to speed */
 void engine_set_latency(long samples);
 void engine_calibrate(void);        /* clicks out, listens for them back in (patch out to in) */
 

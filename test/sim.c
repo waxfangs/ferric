@@ -117,7 +117,7 @@ static void armed_takes(void)
     printf("armed takes: the first sound starts them\n");
     TapeInfo at; store_new(&at);
     engine_new_tape();
-    engine_set_monitor(MON_OFF); engine_set_motor(1); engine_set_rec_mode(MODE_REPLACE);
+    engine_set_monitor(MON_OFF); engine_set_rec_mode(MODE_REPLACE);
     engine_set_trigger(-40.f); engine_set_silence_stop(0.f);
     engine_arm(0);
     run(1.0);
@@ -196,7 +196,7 @@ static void new_tools(void)
     printf("two tracks at once, the click, copy and paste, trimming\n");
     TapeInfo nt; store_new(&nt);
     engine_new_tape();
-    engine_set_monitor(MON_OFF); engine_set_motor(0); engine_set_rec_mode(MODE_REPLACE);
+    engine_set_monitor(MON_OFF); engine_set_rec_mode(MODE_REPLACE);
     engine_set_trigger(-40.f); engine_set_silence_stop(0.f);
 
     engine_set_pair(1); right_gain = -0.5f;
@@ -274,7 +274,7 @@ static void bench_and_rack(void)
     printf("the bench\n");
     TapeInfo bt; store_new(&bt);
     engine_new_tape();
-    engine_set_monitor(MON_OFF); engine_set_motor(0); engine_set_rec_mode(MODE_REPLACE);
+    engine_set_monitor(MON_OFF); engine_set_rec_mode(MODE_REPLACE);
     int16_t *t0 = engine_track(0), *t1 = engine_track(1);
     for (long i = 0; i < 10L * SR; i++) {
         t0[i] = (int16_t)(12000 * sinf(6.2831853f * 440.f * (float)i / SR));
@@ -357,7 +357,7 @@ static void bench_and_rack(void)
     check(g.on && g.out - g.in == 5L * SR / 2 && bb.bench[0].semi == -5.f, "bench loops are saved with the tape");
     for (int k = 0; k < NTRK; k++) { BenchSet z = { 0 }; engine_bench_set(k, &z); engine_set_mute(k, 0); }
     engine_stop();
-    engine_set_motor(1);
+   
 
 }
 
@@ -366,11 +366,26 @@ static void bend_tests(void)
 {
     printf("the left stick\n");
     engine_new_tape();
-    engine_set_monitor(MON_OFF); engine_set_motor(0);
+    engine_set_monitor(MON_OFF);
     int16_t *t0 = engine_track(0);
     for (long i = 0; i < 10L * SR; i++) t0[i] = (int16_t)(12000 * sinf(6.2831853f * 1000.f * (float)i / SR));
     engine_loaded(10L * SR);
     for (int k = 1; k < NTRK; k++) engine_set_mute(k, 1);
+    /* pressing play: full pitch straight away (no motor glide), and no jump (no click) */
+    engine_locate(SR + 7.3);
+    engine_play();
+    run_cap(BLK * 18, capbuf);   /* whole blocks, so the two captures join up exactly */
+    engine_stop(); run_cap(BLK * 18, capbuf + BLK * 18);
+    float jump = 0.f;
+    long at = 0;
+    for (long i = 1; i < BLK * 36; i++) if (fabsf(capbuf[i] - capbuf[i - 1]) > jump) { jump = fabsf(capbuf[i] - capbuf[i - 1]); at = i; }
+    (void)at;
+    double early = zc_hz(capbuf + SR / 200, SR / 50);   /* 5 to 25 ms in */
+    printf("  from stop: %.0f Hz 5-25 ms in, biggest step %.3f\n", early, jump);
+    check(fabs(early - 1000.0) < 60.0, "play starts at full pitch (no glide)");
+    float smooth = 0.f;
+    for (long i = SR / 20; i < SR / 20 + 200; i++) smooth = fmaxf(smooth, fabsf(capbuf[i] - capbuf[i - 1]));
+    check(jump < smooth * 1.3f, "play and stop don't click");
     BenchSet b = { .on = 1, .in = SR, .out = 3L * SR };
     engine_bench_set(0, &b);
     engine_play();
@@ -392,7 +407,7 @@ static void bend_tests(void)
     engine_stop();
     BenchSet z = { 0 }; engine_bench_set(0, &z);
     for (int k = 1; k < NTRK; k++) engine_set_mute(k, 0);
-    engine_set_motor(1);
+   
 }
 
 /* ---------- erasing and deleting tapes ---------- */
@@ -579,8 +594,8 @@ int main(int argc, char **argv)
     u.shelf = sh; u.shelf_n = n; u.shelf_sel = 1;
     u.shelf_sel = 4;
     u.tab = TAB_SHELF; shot(shots, "3-shelf", &u, fb);
-    static const char *names[] = { "INPUT GAIN", "HEAR THE INPUT", "LATENCY", "MEASURE LATENCY", "ADD-ON TAKES KEEP", "TAPE MOTOR", "OUTPUT", "LEVEL", "LONGEST TAPE" };
-    static const char *vals[] = { "+6 DB", "ALWAYS", "31.9 MS (MEASURED)", "PRESS A", "70%", "REAL", "ADAPTER", "0 DB", "12 MIN" };
+    static const char *names[] = { "INPUT GAIN", "HEAR THE INPUT", "LATENCY", "MEASURE LATENCY", "ADD-ON TAKES KEEP", "OUTPUT", "LEVEL", "LONGEST TAPE", "LOOK" };
+    static const char *vals[] = { "+6 DB", "ALWAYS", "31.9 MS (MEASURED)", "PRESS A", "70%", "ADAPTER", "0 DB", "12 MIN", "PORTA ONE" };
     u.setup_n = 9;
     for (int i = 0; i < 9; i++) { u.setup_name[i] = names[i]; snprintf(u.setup_val[i], sizeof(u.setup_val[i]), "%s", vals[i]); }
     u.setup_row = 3;

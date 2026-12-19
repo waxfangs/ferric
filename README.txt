@@ -104,7 +104,7 @@ ADVANCED      the rarely needed settings are folded away: A (or Left/Right) show
               hides them. A ON THE DECK, STOP AFTER SILENCE and ADD-ON TAKES KEEP
               (how much of the old take stays under an ADD take) are here. So are
               LATENCY, which nudges the measured delay (half a millisecond a
-              step), TAPE MOTOR is REAL (wind-up) or INSTANT, LONGEST TAPE is how
+              step), and LONGEST TAPE is how
               much room each tape has (5-30 minutes, from the next time FERRIC opens).
   A ON THE DECK  ARMS (waits for sound, the default) or RECORDS NOW (the old way:
               A starts recording straight away and the tape keeps playing after).
