@@ -23,7 +23,6 @@
 #include "../store.h"
 #include "../draw.h"
 #include "../audio.h"
-#include "../fx.h"
 #include "../view.h"
 #include "../send.h"
 #include <pthread.h>
@@ -372,18 +371,23 @@ static void c_scrub(void)
     check(v.shuttle == -1 && (v.pos < scrub_from - SR || v.pos == 0), "right stick left: the tape scrubs back, faster the further it goes");
 }
 static void c_scrub_off(void) { EngineView v; engine_view(&v); check(v.shuttle == 0, "let go of the stick: the scrub stops"); }
-static void c_bent(void) { EngineView v; engine_view(&v); check(v.wx_semi[1] > 2.f, "BENCH, left stick up: track 2's loop bends up"); }
-static void c_unbent(void) { EngineView v; engine_view(&v); check(fabsf(v.wx_semi[1]) < .01f, "let go: the bend springs back"); }
+static void c_bent(void) { EngineView v; engine_view(&v); check(v.bend[1] > 2.f, "BENCH, left stick up: track 2's loop bends up"); }
+static void c_unbent(void) { EngineView v; engine_view(&v); check(fabsf(v.bend[1]) < .01f, "let go: the bend springs back"); }
+static void c_dpad_nobend(void)
+{
+    EngineView v; engine_view(&v); float m = 0.f;
+    for (int t = 0; t < NTRK; t++) m = fmaxf(m, fabsf(v.bend[t]));
+    check(m < .01f, "BENCH, d-pad Up held (and reported as the left stick too): no bend");
+}
 static void c_imported(void) { EngineView v; engine_view(&v); check(v.used[3] && rms_track(3, 0.5, 3) > 0.01, "SETUP > BRING IN A WAV: the mixdown is on track 4"); }
 static void c_unimported(void) { EngineView v; engine_view(&v); check(!v.used[3], "X on the deck takes it off again"); }
 static void c_copied(void)
 {
     long a = fsize("tapes/tape-0001/t1.wav"), b = fsize("tapes/tape-0002/t1.wav");
-    FILE *f = fopen("tapes/tape-0002/tape.txt", "r"); char l[128], nm[64] = ""; int fx = 0;
-    while (f && fgets(l, sizeof(l), f)) { if (!strncmp(l, "name ", 5)) snprintf(nm, sizeof(nm), "%s", l + 5); if (!strncmp(l, "fx3 1", 5)) fx = 1; }
+    FILE *f = fopen("tapes/tape-0002/tape.txt", "r"); char l[128], nm[64] = "";
+    while (f && fgets(l, sizeof(l), f)) { if (!strncmp(l, "name ", 5)) snprintf(nm, sizeof(nm), "%s", l + 5); }
     if (f) fclose(f);
     check(count_tapes() == 2 && a > 44 && a == b, "SELECT > COPY: a second tape with the same tracks");
-    (void)fx;
     check(strstr(nm, " 2") != NULL, "named ... 2");
 }
 static void c_listening(void) { EngineView v; engine_view(&v); check(v.previewing && v.out_peak > 0.01f && !v.playing, "hold A on the copy: a quick listen, the deck tape stays put"); }
@@ -636,12 +640,17 @@ static const Step RUN1[] = {
     { 60.0, K_CHECK, 0, 0, NULL, c_bent },
     { 60.1, K_STICK, SDL_CONTROLLER_AXIS_LEFTY, 0, NULL, NULL },
     { 60.6, K_CHECK, 0, 0, NULL, c_unbent },
-    { 60.7, K_TABS, 3, 0, NULL, NULL },                  /* back to the deck */
-    { 61.0, K_CHECK, 0, 0, NULL, c_scrub0 },
-    { 61.05, K_STICK, SDL_CONTROLLER_AXIS_RIGHTX, -1.0, NULL, NULL },
-    { 61.8, K_CHECK, 0, 0, NULL, c_scrub },
-    { 61.85, K_STICK, SDL_CONTROLLER_AXIS_RIGHTX, 0, NULL, NULL },
-    { 62.0, K_CHECK, 0, 0, NULL, c_scrub_off },
+    { 60.62, K_HOLD, L_UP, 0.25, NULL, NULL },           /* d-pad Up, which some devices also report as the stick */
+    { 60.63, K_STICK, SDL_CONTROLLER_AXIS_LEFTY, -1.0, NULL, NULL },
+    { 60.8, K_CHECK, 0, 0, NULL, c_dpad_nobend },
+    { 60.82, K_STICK, SDL_CONTROLLER_AXIS_LEFTY, 0, NULL, NULL },
+    { 60.95, K_TAP, L_DOWN, 0, NULL, NULL },             /* back to track 2 */
+    { 61.2, K_TABS, 3, 0, NULL, NULL },                  /* back to the deck */
+    { 61.5, K_CHECK, 0, 0, NULL, c_scrub0 },
+    { 61.55, K_STICK, SDL_CONTROLLER_AXIS_RIGHTX, -1.0, NULL, NULL },
+    { 62.3, K_CHECK, 0, 0, NULL, c_scrub },
+    { 62.35, K_STICK, SDL_CONTROLLER_AXIS_RIGHTX, 0, NULL, NULL },
+    { 62.5, K_CHECK, 0, 0, NULL, c_scrub_off },
     { 76.6, K_TAP, L_DOWN, 0, NULL, NULL }, { 76.8, K_TAP, L_DOWN, 0, NULL, NULL },   /* track 4 */
     { 76.95, K_TAP, L_L1, 0, NULL, NULL }, { 77.1, K_TAP, L_L1, 0, NULL, NULL },   /* back to the start */
     { 77.2, K_TABS, 3, 0, NULL, NULL },                  /* SETUP */

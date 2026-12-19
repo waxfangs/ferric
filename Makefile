@@ -7,7 +7,7 @@ ifeq ($(shell uname -m),aarch64)
 CFLAGS += -mcpu=cortex-a53
 endif
 
-CORE = engine.c fx.c store.c log.c weather.c decode.c
+CORE = engine.c store.c log.c decode.c
 SRC  = main.c audio.c view.c draw.c battery.c platform.c send.c qr.c $(CORE)
 HDR  = $(wildcard *.h)
 

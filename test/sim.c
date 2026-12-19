@@ -14,8 +14,6 @@
 #include "../view.h"
 #include "../draw.h"
 #include "../log.h"
-#include "../fx.h"
-#include "../weather.h"
 #include <time.h>
 
 #define SR 48000
@@ -103,12 +101,6 @@ static double zc_hz(const float *x, long n)
     long c = 0;
     for (long i = 1; i < n; i++) if (x[i - 1] < 0 && x[i] >= 0) c++;
     return (double)c * SR / (double)n;
-}
-static double goertzel(const float *x, long n, double hz)
-{
-    double w = 2 * cos(6.283185307 * hz / SR), a = 0, b = 0;
-    for (long i = 0; i < n; i++) { double c = x[i] + w * a - b; b = a; a = c; }
-    return sqrt(a * a + b * b - w * a * b) / n;
 }
 
 static long first_sound(int t, long from, long to)
@@ -384,162 +376,39 @@ static void bench_and_rack(void)
     engine_stop();
     engine_set_motor(1);
 
-    printf("the rack\n");
-    Fx *f = fx_new(SR);
-    FxParams p; fx_defaults(&p);
-    unsigned seed = 1;
-    int same = 1;
-    for (int i = 0; i < SR; i++) {
-        seed = seed * 1664525u + 1013904223u;
-        float x = (float)(seed >> 9) / 8388608.f - 1.f, l = x, rr = -x;
-        fx_tick(f, &l, &rr);
-        if (l != x || rr != -x) same = 0;
-    }
-    check(same, "everything off: the sound goes through untouched, bit for bit");
-
-    #define ONLY(k) do { fx_defaults(&p); p.on[k] = 1; fx_set(f, &p); fx_reset(f); } while (0)
-    static float o[3 * SR];
-    ONLY(PD_ECHO); p.k1[PD_ECHO] = 0.4f; p.k2[PD_ECHO] = 0.3f; fx_set(f, &p); fx_reset(f);
-    for (long i = 0; i < 2L * SR; i++) { float l = i == 0 ? 1.f : 0.f, rr = l; fx_tick(f, &l, &rr); o[i] = l; }
-    long want = (long)((0.06 + 0.4 * 1.14) * SR), at = 0; float best = 0;
-    for (long i = 200; i < 2L * SR; i++) if (fabsf(o[i]) > best) { best = fabsf(o[i]); at = i; }
-    printf("  echo comes back at %.3f s (set to %.3f s)\n", (double)at / SR, (double)want / SR);
-    check(labs(at - want) < SR / 200 && best > 0.02f, "ECHO repeats at the set time");
-
-    ONLY(PD_SAT); p.k1[PD_SAT] = 0.8f; fx_set(f, &p);
-    for (long i = 0; i < SR; i++) { float l = 0.5f * sinf(6.2831853f * 200.f * i / SR), rr = l; fx_tick(f, &l, &rr); o[i] = l; }
-    double h1 = goertzel(o + SR / 2, SR / 2, 200), h3 = goertzel(o + SR / 2, SR / 2, 600);
-    check(h3 / h1 > 0.05, "SATURATE adds harmonics");
-
-    ONLY(PD_WOW); p.k1[PD_WOW] = 1.f; fx_set(f, &p);
-    for (long i = 0; i < 3L * SR; i++) { float l = sinf(6.2831853f * 1000.f * i / SR), rr = l; fx_tick(f, &l, &rr); o[i] = l; }
-    double lo = 1e9, hi = 0;
-    for (long k = 0; k < 30; k++) { double z = zc_hz(o + SR / 10 + k * SR / 12, SR / 20); if (z < lo) lo = z; if (z > hi) hi = z; }
-    printf("  wow swings 1 kHz between %.0f and %.0f Hz\n", lo, hi);
-    check(hi - lo > 10, "WOW wobbles the pitch");
-
-    ONLY(PD_SMEAR);
-    for (long i = 0; i < SR; i++) { seed = seed * 1664525u + 1013904223u; float l = 0.3f * ((float)(seed >> 9) / 8388608.f - 1.f), rr = l; fx_tick(f, &l, &rr); }
-    p.freeze = 1; fx_set(f, &p);
-    double e = 0;
-    for (long i = 0; i < 2L * SR; i++) { float l = 0, rr = 0; fx_tick(f, &l, &rr); if (i > SR) e += l * l; }
-    check(sqrt(e / SR) > 0.01, "FREEZE keeps sounding after the playing stops");
-
-    ONLY(PD_HISS);
-    e = 0;
-    for (long i = 0; i < SR; i++) { float l = 0, rr = 0; fx_tick(f, &l, &rr); e += l * l; }
-    check(sqrt(e / SR) > 0.0005, "HISS adds hiss");
-
-    ONLY(PD_DECAY); p.k1[PD_DECAY] = 1.f; fx_set(f, &p);
-    double ein = 0, eout = 0;
-    for (long i = 0; i < SR; i++) { float x = 0.5f * sinf(6.2831853f * 6000.f * i / SR), l = x, rr = x; fx_tick(f, &l, &rr); ein += x * x; eout += l * l; }
-    check(eout < 0.1 * ein, "DECAY wears the top end away");
-
-    /* everything on, flat out, loud: nothing blows up; and how long it takes */
-    fx_defaults(&p);
-    for (int k = 0; k < NPEDAL; k++) { p.on[k] = 1; p.k1[k] = 1.f; p.k2[k] = 1.f; }
-    fx_set(f, &p); fx_reset(f);
-    int finite = 1; float big = 0;
-    struct timespec ta, tb; clock_gettime(CLOCK_MONOTONIC, &ta);
-    for (long i = 0; i < 10L * SR; i++) {
-        seed = seed * 1664525u + 1013904223u;
-        float l = (float)(seed >> 9) / 8388608.f - 1.f, rr = l;
-        fx_tick(f, &l, &rr);
-        if (!isfinite(l) || !isfinite(rr)) finite = 0;
-        if (fabsf(l) > big) big = fabsf(l);
-    }
-    clock_gettime(CLOCK_MONOTONIC, &tb);
-    double ns = ((tb.tv_sec - ta.tv_sec) * 1e9 + (tb.tv_nsec - ta.tv_nsec)) / (10.0 * SR);
-    printf("  whole rack, every knob up: %.0f ns a sample here (%.1f%% of real time)\n", ns, ns * SR / 1e7);
-    check(finite && big < 4.f, "every pedal flat out stays stable");
-    check(ns < 1500, "the whole rack is cheap enough");
 }
 
-/* ---------- the weather ---------- */
-static double cap_rms(const float *x, long n) { double e = 0; for (long i = 0; i < n; i++) e += (double)x[i] * x[i]; return sqrt(e / (double)n); }
-static void weather_tests(void)
+/* ---------- the left stick ---------- */
+static void bend_tests(void)
 {
-    printf("the weather\n");
+    printf("the left stick\n");
     engine_new_tape();
     engine_set_monitor(MON_OFF); engine_set_motor(0);
     int16_t *t0 = engine_track(0);
-    for (long i = 0; i < 10L * SR; i++) t0[i] = (int16_t)(12000 * sinf(6.2831853f * 6000.f * (float)i / SR));
+    for (long i = 0; i < 10L * SR; i++) t0[i] = (int16_t)(12000 * sinf(6.2831853f * 1000.f * (float)i / SR));
     engine_loaded(10L * SR);
     for (int k = 1; k < NTRK; k++) engine_set_mute(k, 1);
-    static float a[4 * SR], b[4 * SR];
-    WeatherNow wn; Weather w; wx_init(&w, 7); w.on = 0; wx_now(&w, 0.f, &wn);
-    engine_locate(0); engine_play(); run_cap(SR, a); engine_stop(); run_cap(BLK, NULL);
-    engine_weather(&wn);
-    engine_locate(0); engine_play(); run_cap(SR, b); engine_stop(); run_cap(BLK, NULL);
-    check(memcmp(a, b, sizeof(float) * SR) == 0, "calm weather leaves the sound untouched, bit for bit");
-
-    memset(&wn, 0, sizeof(wn)); for (int k = 0; k < NTRK; k++) wn.vol[k] = 1.f;
-    wn.drop = 1.f; engine_weather(&wn);
-    engine_locate(0); engine_play(); run_cap(4L * SR, a); engine_stop(); run_cap(BLK, NULL);
-    int dips = 0, in_dip = 0; double full = cap_rms(b, SR);
-    for (long k = 0; k < 400; k++) { double r = cap_rms(a + k * SR / 100, SR / 100); if (r < 0.5 * full && !in_dip) dips++; in_dip = r < 0.5 * full; }
-    printf("  %d dropouts in 4 s\n", dips);
-    check(dips >= 1 && dips <= 20, "DROPOUTS: the tape dips now and then");
-
-    wn.drop = 0.f; wn.wear = 1.f; engine_weather(&wn);
-    engine_locate(0); engine_play(); run_cap(SR, a); engine_stop(); run_cap(BLK, NULL);
-    check(cap_rms(a + SR / 2, SR / 2) < 0.3 * full, "WEAR dulls the top end");
-
-    wn.wear = 0.f; wn.vol[0] = 0.5f; engine_weather(&wn);
-    engine_locate(0); engine_play(); run_cap(SR, a); engine_stop(); run_cap(BLK, NULL);
-    check(fabs(cap_rms(a + SR / 2, SR / 2) / full - 0.5) < 0.03, "LEVELS: a track fades with the weather");
-    FxParams home; fx_defaults(&home); engine_fx_set(&home);
-    wn.vol[0] = 1.f; wn.k1[PD_ECHO] = 0.3f; engine_weather(&wn);
-    FxParams got; engine_fx_get(&got);
-    check(got.k1[PD_ECHO] == home.k1[PD_ECHO], "the weather turns knobs without changing your settings");
-    wx_now(&w, 0.f, &wn); engine_weather(&wn);
-
-    /* the drift: slow, within bounds, all over the range */
-    w.on = 1; w.amt[WX_SPEED] = 1.f;
-    float lo = 0, hi = 0, prev = 0, jump = 0;
-    for (int i = 0; i < 60 * 600; i++) {
-        wx_step(&w, 1.0 / 60);
-        float x = w.speed[0];
-        if (x < lo) lo = x;
-        if (x > hi) hi = x;
-        if (i % 60 == 0) { if (i && fabsf(x - prev) > jump) jump = fabsf(x - prev); prev = x; }
-    }
-    printf("  ten minutes of drift: %.2f .. %.2f, at most %.2f in a second\n", lo, hi, jump);
-    check(lo >= -1.f && hi <= 1.f && lo < -0.5f && hi > 0.5f && jump < 0.5f, "the drift wanders slowly across its range");
-
-    /* accidents: every one changes something, none touches the tape, all undo */
-    engine_new_tape();
-    for (long i = 0; i < 6L * SR; i++) { engine_track(0)[i] = (int16_t)(i % 977); engine_track(2)[i] = (int16_t)(i % 331); }
-    engine_loaded(6L * SR);
-    uint64_t sum0 = 0; for (int k = 0; k < NTRK; k++) for (long i = 0; i < 6L * SR; i++) sum0 += (uint64_t)(engine_track(k)[i] + 40000) * (uint64_t)(i % 7 + 1);
-    FxParams fx; fx_defaults(&fx); engine_fx_set(&fx);
-    Scene first, hist[20]; wx_capture(&first, &fx);
-    int used[NTRK] = { 1, 0, 1, 0 }, changed = 1;
-    uint32_t rng = 12345;
-    char what[96];
-    for (int k = 0; k < 20; k++) {
-        Scene sc; wx_capture(&hist[k], &fx); sc = hist[k];
-        if (!wx_accident(&rng, &sc, used, 6L * SR, SR, what, sizeof(what))) { changed = 0; break; }
-        if (k < 3) printf("  accident: %s\n", what);
-        fx = sc.fx; wx_apply(&sc);
-        Scene now; wx_capture(&now, &fx);
-        if (!memcmp(&now, &hist[k], sizeof(now))) changed = 0;
-    }
-    check(changed, "every ACCIDENT changes something");
-    uint64_t sum1 = 0; for (int k = 0; k < NTRK; k++) for (long i = 0; i < 6L * SR; i++) sum1 += (uint64_t)(engine_track(k)[i] + 40000) * (uint64_t)(i % 7 + 1);
-    check(sum0 == sum1, "accidents never touch what is recorded");
-    for (int k = 19; k >= 0; k--) { fx = hist[k].fx; wx_apply(&hist[k]); }
-    Scene back; wx_capture(&back, &fx);
-    check(!memcmp(&back, &first, sizeof(back)), "X, again and again: back to before the accidents, exactly");
-    for (int k = 0; k < NTRK; k++) { BenchSet z = { 0 }; engine_bench_set(k, &z); engine_set_mute(k, 0); engine_set_pan(k, 0); }
-    fx_defaults(&fx); engine_fx_set(&fx);
-
-    /* the play count is kept with the tape */
-    TapeInfo tw; store_new(&tw);
-    tw.plays = 60;
-    store_save(&tw, 0); store_wait();
-    TapeInfo tb; store_load(tw.id, &tb);
-    check(tb.plays == 60, "the play count is saved with the tape");
+    BenchSet b = { .on = 1, .in = SR, .out = 3L * SR };
+    engine_bench_set(0, &b);
+    engine_play();
+    run_cap(SR, capbuf);
+    double flat = zc_hz(capbuf + SR / 2, SR / 2);
+    engine_bend(0, 3.f);
+    run_cap(SR, capbuf);
+    double up = zc_hz(capbuf + SR / 2, SR / 2);
+    engine_bend(0, 0.f);
+    run_cap(SR, capbuf);
+    double back = zc_hz(capbuf + SR / 2, SR / 2);
+    printf("  %.1f Hz, bent %.1f Hz (expected %.1f), let go %.1f Hz\n", flat, up, flat * pow(2.0, 3.0 / 12.0), back);
+    check(fabs(up / flat - pow(2.0, 3.0 / 12.0)) < 0.01, "the stick bends a bench loop up three semitones");
+    check(fabs(back / flat - 1.0) < 0.005, "let go, it springs back");
+    BenchSet g; engine_bench_get(0, &g);
+    check(g.semi == 0.f, "the bend never changes the loop's own speed");
+    b.rev = 2; engine_bench_set(0, &b); engine_bench_get(0, &g);
+    check(g.rev == 0, "an old tape's grains loop comes back as a plain forwards loop");
+    engine_stop();
+    BenchSet z = { 0 }; engine_bench_set(0, &z);
+    for (int k = 1; k < NTRK; k++) engine_set_mute(k, 0);
     engine_set_motor(1);
 }
 
@@ -668,7 +537,7 @@ int main(int argc, char **argv)
     armed_takes();
     new_tools();
     bench_and_rack();
-    weather_tests();
+    bend_tests();
     store_load(back.id, &back);
 
     /* the screens */

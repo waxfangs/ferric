@@ -11,8 +11,6 @@
 #define FERRIC_STORE_H
 #include <stdint.h>
 #include "engine.h"
-#include "fx.h"
-#include "weather.h"
 
 #define STRIP_N 48
 #define MAX_TAPES 1024
@@ -35,12 +33,6 @@ typedef struct {
     uint8_t strip[STRIP_N]; /* the sound's shape, drawn on the label */
     BenchSet bench[NTRK];   /* loops on the bench */
     long touched;           /* unix time it was last played */
-    /* its sound: the rack, where it sits, the weather, which tracks go through the rack */
-    int has_sound;
-    FxParams fx;
-    int fx_pre, fx_send;    /* fx_send: bit per track that goes through the rack */
-    int wx_on;
-    float wx_amt[NWX];
 } TapeInfo;
 
 int  store_init(void);

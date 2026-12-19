@@ -20,8 +20,6 @@
 #include "draw.h"
 #include "battery.h"
 #include "log.h"
-#include "fx.h"
-#include "weather.h"
 
 #define VERSION "0.5.0"
 
@@ -185,7 +183,6 @@ static void save_now(void)
 {
     pending_tracks |= engine_take_dirty();
     store_capture(&cur);
-    cur.has_sound = 0;
     store_save(&cur, pending_tracks);
     pending_tracks = 0; pending_meta = 0;
     last_save = clock_now();
@@ -195,7 +192,7 @@ static void refresh_shelf(void)
 {
     store_wait();
     shelf_n = store_list(shelf_list, MAX_TAPES);
-    for (int i = 0; i < shelf_n; i++) if (shelf_list[i].id == cur.id) { store_capture(&cur); cur.has_sound = 0; shelf_list[i] = cur; }
+    for (int i = 0; i < shelf_n; i++) if (shelf_list[i].id == cur.id) { store_capture(&cur); shelf_list[i] = cur; }
     if (shelf_sel >= shelf_n) shelf_sel = shelf_n > 0 ? shelf_n - 1 : 0;
 }
 
@@ -1127,7 +1124,8 @@ static void sticks(double dt)
     } else scrubbing = 0;
 
     float ly = -stick[1];   /* up is higher */
-    if (fabsf(ly) < 0.2f || quiet || tab != TAB_BENCH) ly = 0.f;
+    /* some devices also report the d-pad as the left stick: while Up/Down is held, no bend */
+    if (fabsf(ly) < 0.2f || quiet || tab != TAB_BENCH || held[B_UP] || held[B_DOWN]) ly = 0.f;
     else ly = (ly > 0.f ? 1.f : -1.f) * (fabsf(ly) - 0.2f) / 0.8f;
     float want = ly * 3.f;   /* up to three semitones either way */
     float k = (float)(dt * 18.0); if (k > 1.f) k = 1.f;
@@ -1135,10 +1133,7 @@ static void sticks(double dt)
     if (fabsf(nb) < 0.005f && want == 0.f) nb = 0.f;
     static int bent_trk = -1;
     if (nb != bend || (bent_trk != sel && nb != 0.f)) {
-        WeatherNow w; memset(&w, 0, sizeof(w));
-        for (int t = 0; t < NTRK; t++) w.vol[t] = 1.f;
-        w.semi[sel] = nb;
-        engine_weather(&w);
+        engine_bend(sel, nb);
         bent_trk = sel;
     }
     bend = nb;
@@ -1312,13 +1307,6 @@ int main(int argc, char **argv)
     engine_set_monitor(monitor); engine_set_motor(motor); engine_set_rec_mode(rec_mode);
     engine_set_trigger(trig_db); engine_set_silence_stop(silence_s);
     engine_set_pair(pair_in); engine_set_click(click_mode, bpm);
-    {   /* the rack and the weather are gone: everything as you set it, all pedals off */
-        FxParams off; fx_defaults(&off); for (int i = 0; i < NPEDAL; i++) off.on[i] = 0; off.freeze = 0;
-        engine_fx_set(&off); engine_set_fx_pre(0);
-        for (int k = 0; k < NTRK; k++) engine_set_fx_send(k, 0);
-        WeatherNow calm; memset(&calm, 0, sizeof(calm)); for (int k = 0; k < NTRK; k++) calm.vol[k] = 1.f;
-        engine_weather(&calm);
-    }
     store_init();
     if (!(tape_id > 0 && load_tape(tape_id))) new_tape();
     audio_start(&acfg);

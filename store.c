@@ -60,11 +60,6 @@ static int write_info(const TapeInfo *t)
     fprintf(f, "name %s\ncreated %ld\nlength %ld\nrate %d\nloop %d %ld %ld\nseed %u\nplays %d\nused %d\n",
             t->name, t->created, t->len, t->rate, t->loop_on, t->loop_in, t->loop_out, t->seed, t->plays, t->used);
     fprintf(f, "worn %.2f\ntouched %ld\n", t->worn, t->touched);
-    if (t->has_sound) {
-        fprintf(f, "fxpre %d\nsends %d\nweather %d\n", t->fx_pre, t->fx_send, t->wx_on);
-        for (int i = 0; i < NPEDAL; i++) fprintf(f, "fx%d %d %.3f %.3f\n", i + 1, t->fx.on[i], t->fx.k1[i], t->fx.k2[i]);
-        for (int i = 0; i < NWX; i++) fprintf(f, "wx%d %.2f\n", i + 1, t->wx_amt[i]);
-    }
     for (int k = 0; k < NTRK; k++)
         fprintf(f, "track%d %.3f %.3f %d %d %.1f %.1f\n", k + 1, t->vol[k], t->pan[k], t->mute[k], t->solo[k], t->eq_lo[k], t->eq_hi[k]);
     for (int k = 0; k < NTRK; k++) {
@@ -86,8 +81,7 @@ static int read_info(int id, TapeInfo *t)
     FILE *f = fopen(path, "r");
     if (!f) return 0;
     memset(t, 0, sizeof(*t));
-    t->id = id; t->rate = 48000; t->fx_send = 15;
-    fx_defaults(&t->fx);
+    t->id = id; t->rate = 48000;
     for (int k = 0; k < NTRK; k++) t->vol[k] = .8f;
     char line[256];
     while (fgets(line, sizeof(line), f)) {
@@ -106,11 +100,7 @@ static int read_info(int id, TapeInfo *t)
         else if (!strcmp(k, "worn")) t->worn = (float)atof(v);
         else if (!strcmp(k, "used")) t->used = atoi(v);
         else if (!strcmp(k, "touched")) t->touched = atol(v);
-        else if (!strcmp(k, "fxpre")) { t->fx_pre = atoi(v); t->has_sound = 1; }
-        else if (!strcmp(k, "sends")) t->fx_send = atoi(v);
-        else if (!strcmp(k, "weather")) t->wx_on = atoi(v);
-        else if (!strncmp(k, "fx", 2) && k[2] >= '1' && k[2] <= '0' + NPEDAL && !k[3]) { int i = k[2] - '1'; sscanf(v, "%d %f %f", &t->fx.on[i], &t->fx.k1[i], &t->fx.k2[i]); }
-        else if (!strncmp(k, "wx", 2) && k[2] >= '1' && k[2] <= '0' + NWX && !k[3]) t->wx_amt[k[2] - '1'] = (float)atof(v);
+        /* older tapes also have fxpre, sends, weather, fx1-6 and wx1-5 (the rack and the weather, now gone): skipped */
         else if (!strncmp(k, "track", 5)) {
             int n = atoi(k + 5) - 1;
             if (n >= 0 && n < NTRK) { t->eq_lo[n] = t->eq_hi[n] = 0.f; sscanf(v, "%f %f %d %d %f %f", &t->vol[n], &t->pan[n], &t->mute[n], &t->solo[n], &t->eq_lo[n], &t->eq_hi[n]); }
@@ -174,8 +164,7 @@ int store_new(TapeInfo *t)
     t->created = (long)time(NULL);
     t->seed = hash((unsigned)t->created ^ (unsigned)(t->id * 2654435761u) ^ (unsigned)clock());
     store_name(t->seed, t->name, sizeof(t->name));
-    t->rate = 48000; t->fx_send = 15;
-    fx_defaults(&t->fx);
+    t->rate = 48000;
     for (int k = 0; k < NTRK; k++) t->vol[k] = .8f;
     return write_info(t);
 }

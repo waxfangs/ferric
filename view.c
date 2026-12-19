@@ -675,7 +675,7 @@ static void bench(const UiState *u)
     double L = (double)(b->out - b->in) / rate;
     snprintf(s, sizeof(s), "SPEED X%.2f", ratio); dr_text(14, iy, s, 2, u->bench_handle == 2 ? ACC : INK, b->on ? 1.f : .4f);
     if (u->bench_handle == 2) dr_text(14, iy - 12, G_LEFT G_RIGHT " CHANGES THE SPEED", TXT_M, ACC, 1.f);
-    if (fabsf(e->wx_semi[t]) > .02f) { snprintf(s, sizeof(s), "%+.2f  BENT %+.1f", b->semi, e->wx_semi[t]); dr_text(14, iy + 20, s, TXT_M, ACC, 1.f); }
+    if (fabsf(e->bend[t]) > .02f) { snprintf(s, sizeof(s), "%+.2f  BENT %+.1f", b->semi, e->bend[t]); dr_text(14, iy + 20, s, TXT_M, ACC, 1.f); }
     else { snprintf(s, sizeof(s), "%+.2f SEMITONES", b->semi); dr_text(14, iy + 20, s, TXT_M, DIM, 1.f); }
     dr_text(190, iy, b->rev ? "BACKWARDS" : "FORWARDS", 2, b->rev ? ACC : INK, b->on ? 1.f : .4f);
     snprintf(s, sizeof(s), "LOOP %.2f S, PLAYS IN %.2f S", L, L / ratio); dr_text(190, iy + 20, s, TXT_M, DIM, 1.f);

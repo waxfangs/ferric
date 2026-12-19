@@ -61,18 +61,15 @@ typedef struct {
     int bench_on[NTRK];
     double bench_src[NTRK]; /* where on the tape each benched track is reading */
     float bench_phase[NTRK];/* 0..1 round its own loop */
-    int fx_pre;             /* the rack is before the record head */
-    int fx_send[NTRK];      /* each track goes through the rack (1) or stays dry (0) */
     int outrec;             /* what you hear is being taped to a file */
     int previewing;         /* a quick listen from the shelf is playing */
-    float drop[NTRK];       /* how deep each track is dropping out now (weather), 0 none */
-    float wx_semi[NTRK], wx_vol[NTRK], wx_drop, wx_wear;   /* the weather the engine was last given */
+    float bend[NTRK];       /* the left stick's bend on each bench loop, semitones */
 } EngineView;
 
 /* the BENCH: a track can loop on its own, at its own speed, forwards or back,
  * while the tape rolls. Live until printed. */
 typedef struct {
-    int on, rev;            /* rev: 0 forwards, 1 backwards, 2 grains (scattered round the loop) */
+    int on, rev;            /* rev: 0 forwards, 1 backwards */
     long in, out;           /* the stretch of tape it loops */
     long shift;             /* where in that stretch it starts (the splice stays at in/out) */
     float semi;             /* varispeed in semitones, -24..24 (pitch moves with speed) */
@@ -134,23 +131,9 @@ void engine_bench_get(int trk, BenchSet *b);
 void engine_bench_set(int trk, const BenchSet *b);  /* tidied to fit the tape; turning on picks up where the tape is */
 int  engine_bench_print(int trk);   /* lay it onto the track (the whole tape, or the deck loop); X undoes; 0 if nothing */
 
-/* the weather (weather.h): rides on top of the settings, never saved, never printed.
- * All zeros (vol 1) is calm, and calm leaves the sound untouched, bit for bit. */
-typedef struct {
-    float semi[NTRK];       /* added to each bench loop's varispeed */
-    float vol[NTRK];        /* each track's level, times this (0..1) */
-    float k1[6], k2[6];     /* added to each pedal's knobs (NPEDAL of them) */
-    float drop;             /* dropouts on the tape, 0..1 */
-    float wear;             /* the tape sounds worn, 0..1 */
-} WeatherNow;
-void engine_weather(const WeatherNow *w);
-
-/* the FX rack (fx.h) */
-struct FxParams;
-void engine_fx_set(const struct FxParams *p);
-void engine_fx_get(struct FxParams *p);
-void engine_set_fx_pre(int pre);    /* 1: before the record head (goes onto tape), 0: on what you hear */
-void engine_set_fx_send(int trk, int on);   /* this track through the rack, or dry */
+/* the left stick: bend one bench loop's speed by up to 3 semitones, on top of its
+ * setting (never saved, never printed). Any other track goes back to unbent. */
+void engine_bend(int trk, float semi);
 
 /* taping what you hear: the output, as heard, into a ring the main thread empties */
 void engine_outrec(int on);
