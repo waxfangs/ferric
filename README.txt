@@ -29,7 +29,7 @@ To close FERRIC: SETUP > QUIT FERRIC, press A twice (or hold MENU).
 
 DECK
 Up / Down     choose a track (1-4)
-Left / Right  that track's level
+Left / Right  that track's level: Left turns it up, Right turns it down
 A             arm that track: the tape waits. Play, and it records from your first
               note. A or B ends the take and the tape goes back to where it began,
               so B plays it back. (Armed with the tape playing, your first note

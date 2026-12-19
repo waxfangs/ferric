@@ -830,7 +830,7 @@ static void repeatable(int b)
     }
     if (tab == TAB_DECK) {
         if (b == B_LEFT || b == B_RIGHT) {
-            float nv = v.vol[sel] + (b == B_RIGHT ? 0.025f : -0.025f);
+            float nv = v.vol[sel] + (b == B_LEFT ? 0.025f : -0.025f);   /* Left turns it up, Right down */
             nv = nv < 0.f ? 0.f : nv > 1.25f ? 1.25f : nv;
             engine_set_vol(sel, nv);
             if (nv < 0.001f) say("TRACK %d LEVEL OFF", sel + 1);

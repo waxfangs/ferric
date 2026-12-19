@@ -948,7 +948,7 @@ static void guide(const UiState *u)
             { "ONCE", "SETUP > MEASURE LATENCY, SO YOUR OVERDUBS LINE UP" },
             { "", "" },
             { "UP/DOWN", "CHOOSE A TRACK (1-4)" },
-            { "LEFT/RIGHT", "TRACK LEVEL" },
+            { "LEFT/RIGHT", "TRACK LEVEL: LEFT UP, RIGHT DOWN" },
             { "A", "" },
             { "B", "PLAY / STOP. ARMED: PLAY ALONG. TAKES REWIND WHEN DONE" },
             { "X", "UNDO THE LAST THING (AGAIN TO REDO)" },
