@@ -23,6 +23,8 @@ until you do, so the cable can't howl.
 EVERYWHERE
 B             play / stop
 L2 / R2       change screen: DECK, BENCH, SHELF, SETUP
+Volume +/-    the Brick's own buttons. Through a USB adapter they turn FERRIC's
+              volume (SETUP > LEVEL); through the Brick's jack, the system's.
 MENU          what the buttons do, on whichever screen you're on (Left/Right turns
               the pages). Hold to quit; your tape is saved.
 To close FERRIC: SETUP > QUIT FERRIC, press A twice (or hold MENU).

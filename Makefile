@@ -8,7 +8,7 @@ CFLAGS += -mcpu=cortex-a53
 endif
 
 CORE = engine.c store.c log.c decode.c
-SRC  = main.c audio.c view.c draw.c battery.c platform.c send.c qr.c $(CORE)
+SRC  = main.c audio.c view.c draw.c battery.c platform.c send.c qr.c volkeys.c $(CORE)
 HDR  = $(wildcard *.h)
 
 ferric: $(SRC) $(HDR)

@@ -12,6 +12,7 @@
 #include <dirent.h>
 #include <sys/stat.h>
 #include "send.h"
+#include "volkeys.h"
 #include "decode.h"
 #include "audio.h"
 #include "engine.h"
@@ -449,7 +450,7 @@ static const char *SETUP_HELP[S_COUNT] = {
     "IN ADD-ON MODE (Y ON THE DECK), EACH PASS OF A LOOP KEEPS THIS MUCH OF WHAT WAS THERE. BELOW 100% THE OLD LAYERS SLOWLY FADE AWAY, LIKE A TAPE DELAY.",
     "REAL: THE TAPE TAKES A MOMENT TO GET UP TO SPEED AND TO STOP. INSTANT: NO WIND-UP.",
     "WHERE THE SOUND GOES: THE USB ADAPTER OR THE BRICK'S OWN JACK.",
-    "THE OVERALL VOLUME.",
+    "THE OVERALL VOLUME. THROUGH A USB ADAPTER, THE BRICK'S VOLUME BUTTONS TURN THIS TOO.",
     "HOW MUCH ROOM EACH TAPE HAS. LONGER TAPES USE MORE MEMORY. TAKES EFFECT THE NEXT TIME FERRIC OPENS.",
     "PUT WAV OR AIFF FILES IN THE BRING-IN FOLDER (YOUR MIXDOWNS ARE LISTED TOO). LEFT/RIGHT CHOOSES ONE, A LAYS IT ON THE TRACK CHOSEN ON THE DECK, FROM WHERE THE TAPE IS. X ON THE DECK UNDOES IT.",
     "PRESS A: A SCAN-ME CODE FOR YOUR IPAD OR PHONE ON THE SAME WI-FI. DOWNLOAD YOUR MIXDOWNS AND EACH TAPE'S TRACKS (WAV). ONLY OPEN WHILE THAT SCREEN IS UP. X THEN X AGAIN: THE PAGE CAN SEND A WAV OR AIFF TO THE BRICK AS A NEW TAPE.",
@@ -1161,6 +1162,20 @@ static void sticks(double dt)
     bend = nb;
 }
 
+/* the Brick's volume buttons: through a USB adapter they turn FERRIC's level (the system's
+ * volume doesn't reach the adapter); through the Brick's own jack the system has them */
+static void volume_buttons(void)
+{
+    int d = volkeys_poll();
+    if (!d || pocket) return;
+    AudioStatus as; audio_status(&as);
+    if (!as.out_ok || strcmp(as.out_label, "ADAPTER") != 0) return;
+    level_db = fminf(6.f, fmaxf(-30.f, level_db + 2.f * (float)d));
+    engine_set_level(level_db);
+    say("VOLUME %+.0f DB", level_db);
+    mark();
+}
+
 static int swap_label(int b)
 {
     if (!nintendo_labels) return b;
@@ -1332,6 +1347,7 @@ int main(int argc, char **argv)
     store_init();
     if (!(tape_id > 0 && load_tape(tape_id))) new_tape();
     audio_start(&acfg);
+    volkeys_open();
     /* the intro: the reels wind up and the name goes on the label. Any button skips it. */
     splash_on = 1;
     while (running && splash_on && clock_now() < SPLASH_S) {
@@ -1353,6 +1369,7 @@ int main(int argc, char **argv)
         poll_events();
         held_buttons(now);
         sticks(dt);
+        volume_buttons();
         audio_poll(now);
 
         AudioStatus as;
@@ -1493,6 +1510,7 @@ int main(int argc, char **argv)
     audio_stop();
     if (pad) SDL_GameControllerClose(pad);
     if (joy) SDL_JoystickClose(joy);
+    volkeys_close();
     SDL_Quit();
     nlog_close();
     return 0;
