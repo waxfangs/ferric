@@ -5,7 +5,12 @@
  *
  *   FERRIC_RUN=1 ./brick shots     first time ever: guide, measuring, recording, looping...
  *   FERRIC_RUN=2 ./brick shots     opened again: is everything still there?
- * Both run in /tmp/ferric-brick (cleared before run 1). */
+ *   FERRIC_RUN=3 ./brick shots     no adapter, and a take that runs off the end of the tape
+ *   FERRIC_RUN=4 ./brick shots     button mashing: 20 pretend minutes of random presses; the sound
+ *                                  must stay finite and soft-clipped, and nothing may crash
+ *                                  (FERRIC_SEED=n picks a different mash; `make mash` runs it
+ *                                  with -fsanitize=address,undefined)
+ * They run in /tmp/ferric-brick (cleared before runs 1, 3 and 4). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -37,6 +42,21 @@ static int cable;           /* output patched to input */
 static int player;          /* 1: someone playing along with track 1 as they hear it; 2: playing freely (a first take) */
 static long free_t;
 static float last_out[4096 * 2];
+
+/* run 4: what the mash heard coming out */
+#define MASH_SECS 1200.0
+static long mash_samples, mash_bad, mash_loud;
+static float mash_peak;
+static void mash_listen(const float *x, int n)
+{
+    for (int i = 0; i < 2 * n; i++) {
+        mash_samples++;
+        if (!isfinite(x[i])) { mash_bad++; continue; }
+        float a = fabsf(x[i]);
+        if (a > mash_peak) mash_peak = a;
+        if (a > 1.0001f) mash_loud++;
+    }
+}
 
 static float synth_at(double tape_pos)
 {
@@ -76,7 +96,7 @@ static void pump_audio(Uint64 us)
         }
         if (in_on && spec_in.callback) spec_in.callback(spec_in.userdata, (Uint8 *)in, n * 8);
         now_us += (Uint64)(n * 1e6 / SR / 2);
-        if (out_on && spec_out.callback) spec_out.callback(spec_out.userdata, (Uint8 *)last_out, n * 8);
+        if (out_on && spec_out.callback) { spec_out.callback(spec_out.userdata, (Uint8 *)last_out, n * 8); if (run_no == 4) mash_listen(last_out, n); }
         else memset(last_out, 0, sizeof(float) * 2 * (size_t)n);
         now_us += (Uint64)(n * 1e6 / SR / 2);
         for (int i = 0; i < n; i++) {
@@ -675,9 +695,65 @@ static void save_shot(const char *name)
     fclose(f);
 }
 
+/* run 4: button mashing. Random presses, the same ones every time (FERRIC_SEED changes them),
+ * never waiting for the screen: every button, taps and holds, bursts and pauses, the player and
+ * the patch cable coming and going. Two things are kept out of it on purpose, so the run lasts:
+ * no A twice within 4 s (that would be "CLOSE FERRIC? A AGAIN") and no long MENU hold (leaves). */
+static uint32_t mash_rng = 4;
+static double mash_next, mash_a_ok, mash_wake = 20, mash_scene = 5, mash_busy[15];
+static long mash_presses;
+static int mash_done;
+static double mrnd(void)
+{
+    mash_rng ^= mash_rng << 13; mash_rng ^= mash_rng >> 17; mash_rng ^= mash_rng << 5;
+    return (double)(mash_rng >> 8) / 16777216.0;
+}
+static void mash_press(int b, double t, double hold)
+{
+    button(b, 1, t); button(b, 0, t + hold);
+    mash_busy[b] = t + hold + 0.02;
+    mash_presses++;
+}
+static void mash_step(double t)
+{
+    if (qn > 40) return;
+    if (t >= mash_next) {
+        mash_next = t + (mrnd() < 0.2 ? 0.01 + 0.04 * mrnd() : 0.05 + 0.6 * mrnd());
+        int b = (int)(mrnd() * 15) % 15;
+        double r = mrnd();
+        double hold = r < 0.7 ? 0.05 + 0.07 * mrnd() : r < 0.95 ? 0.15 + 0.45 * mrnd() : 0.6 + 0.3 * mrnd();
+        if (b == L_MENU && hold > 0.5) hold = 0.5;
+        if (t < mash_busy[b] || (b == L_A && t < mash_a_ok)) b = -1;
+        if (b == L_A) mash_a_ok = t + 4.2;
+        if (b >= 0) mash_press(b, t, hold);
+    }
+    if (t >= mash_wake) {   /* pocket mode locks the buttons; L1 + R1 together wakes them */
+        mash_wake = t + 15 + 25 * mrnd();
+        if (t >= mash_busy[L_L1] && t >= mash_busy[L_R1]) { mash_press(L_L1, t, 0.4); mash_press(L_R1, t, 0.4); }
+    }
+    if (t >= mash_scene) {   /* somebody plays, somebody patches a cable, or neither */
+        mash_scene = t + 3 + 20 * mrnd();
+        double r = mrnd();
+        player = r < 0.4 ? 0 : r < 0.7 ? 1 : 2;
+        cable = mrnd() < 0.25;
+    }
+}
+static void mash_end(void)
+{
+    printf("    %ld presses, %ld samples heard, loudest %.4f\n", mash_presses, mash_samples, (double)mash_peak);
+    check(mash_samples > 2L * SR * 60, "the sound kept coming for the whole run");
+    check(mash_bad == 0, "every sample that came out was a real number");
+    check(mash_loud == 0, "and none went past full scale");
+    mash_done = 1;
+    SDL_Event e; memset(&e, 0, sizeof(e)); e.type = SDL_QUIT; push(MASH_SECS + 1, e);
+}
+
 static void run_script(void)
 {
     double t = (double)now_us / 1e6;
+    if (run_no == 4 && !mash_done) {
+        if (t >= MASH_SECS) mash_end(); else mash_step(t);
+    }
     while (step_i < nsteps && script[step_i].t <= t) {
         const Step *s = &script[step_i++];
         switch (s->kind) {
@@ -696,6 +772,7 @@ static void run_script(void)
 
 static void finish(void)
 {
+    if (run_no == 4 && !mash_done) check(0, "the app closed before the run was over");
     printf(fails ? "\nrun %d: %d OF %d CHECKS FAILED\n" : "\nrun %d: all %d checks passed\n", run_no, fails ? fails : checks, checks);
     fflush(stdout);
     _exit(fails ? 1 : 0);
@@ -713,7 +790,7 @@ __attribute__((constructor)) static void setup_world(void)
     char cfg[600];
     snprintf(cfg, sizeof(cfg), "%s/../trimui/controls.cfg", shots);
     char cmd[1600];
-    if (run_no == 1 || run_no == 3) {
+    if (run_no == 1 || run_no == 3 || run_no == 4) {
         snprintf(cmd, sizeof(cmd), "rm -rf /tmp/ferric-brick && mkdir -p /tmp/ferric-brick && cp '%s' /tmp/ferric-brick/", cfg);
         if (system(cmd) != 0) exit(2);
     }
@@ -724,6 +801,12 @@ __attribute__((constructor)) static void setup_world(void)
     if (chdir("/tmp/ferric-brick") != 0) exit(2);
     script = run_no == 1 ? RUN1 : run_no == 2 ? RUN2 : RUN3;
     nsteps = run_no == 1 ? (int)(sizeof(RUN1) / sizeof(RUN1[0])) : run_no == 2 ? (int)(sizeof(RUN2) / sizeof(RUN2[0])) : (int)(sizeof(RUN3) / sizeof(RUN3[0]));
+    if (run_no == 4) {   /* no script: the mash is the whole show */
+        nsteps = 0;
+        const char *sd = getenv("FERRIC_SEED");
+        mash_rng = sd ? (uint32_t)atol(sd) * 2654435761u + 1 : 4;
+        if (!mash_rng) mash_rng = 1;
+    }
     printf("run %d on the fake Brick\n", run_no);
     atexit(finish);
 }

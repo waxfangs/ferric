@@ -34,7 +34,14 @@ brick: test/brick.c test/sdl/SDL.h $(SRC) $(HDR)
 > FERRIC_RUN=2 FERRIC_SHOTS=shots ./brick > brick-run2.txt; s=$$?; grep -E "^  (ok|FAIL)|^run" brick-run2.txt; [ $$s -eq 0 ]
 > FERRIC_RUN=3 FERRIC_SHOTS=shots ./brick > brick-run3.txt; s=$$?; grep -E "^  (ok|FAIL)|^run" brick-run3.txt; [ $$s -eq 0 ]
 
-clean:
-> rm -rf ferric dist sim brick shots brick-run*.txt
+# PC-only: the button-mashing run, built with the address and undefined-behaviour checkers.
+# 20 pretend minutes of random presses; the sound must stay finite and nothing may crash.
+# (FERRIC_SEED=n makes a different mash.)  Slow, so it is not part of `make brick`.
+mash: test/brick.c test/sdl/SDL.h $(SRC) $(HDR)
+> $(CC) $(CFLAGS) -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Itest/sdl -o brick-mash test/brick.c $(SRC) -lm -lpthread
+> FERRIC_RUN=4 FERRIC_SHOTS=shots ./brick-mash > brick-run4.txt 2>&1; s=$$?; grep -E "^  (ok|FAIL)|^run|presses|ERROR|runtime error" brick-run4.txt; [ $$s -eq 0 ]
 
-.PHONY: trimui clean sim brick
+clean:
+> rm -rf ferric dist sim brick brick-mash shots brick-run*.txt
+
+.PHONY: trimui clean sim brick mash
