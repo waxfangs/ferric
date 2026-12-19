@@ -955,7 +955,7 @@ static void guide(const UiState *u)
             { "L1/R1", "TAP TO JUMP (START, ZERO, LOOP, END), HOLD TO WIND" },
             { "SELECT", "TAPE TOOLS: MUTE, PAN, ZERO, COPY, PASTE, BOUNCE, CLEAR" },
             { "L2/R2", "BENCH, SHELF, SETUP" },
-            { "MENU", "BACK TO THE DECK. ON THE DECK: THIS GUIDE" },
+            { "MENU", "THIS GUIDE, ON ANY SCREEN.  HOLD: QUIT" },
         };
         for (size_t i = 0; i < sizeof(L) / sizeof(L[0]); i++) {
             const char *txt = L[i][1];
@@ -967,7 +967,7 @@ static void guide(const UiState *u)
         const GLine *G = pg == 1 ? G_BENCH : G_SHELF;
         y = 74;
         for (int i = 0; G[i].k; i++) { dr_text_r(132, y, G[i].k, TXT_M, INK, 1.f); dr_text(146, y, G[i].v, TXT_M, DIM, 1.f); y += 20; }
-        dr_text_c(SCR_W / 2, y + 14, "EVERY SCREEN ALSO HAS:  B PLAY/STOP   L2/R2 SCREENS   MENU THE DECK", TXT_M, DIM, 1.f);
+        dr_text_c(SCR_W / 2, y + 14, "EVERY SCREEN ALSO HAS:  B PLAY/STOP   L2/R2 SCREENS   MENU HELP", TXT_M, DIM, 1.f);
     }
     dr_text_c(SCR_W / 2, SCR_H - 42, "TAPES SAVE THEMSELVES. ERASED TAPES GO TO THE ERASED FOLDER.", TXT_M, DIM, .8f);
     dr_text_c(SCR_W / 2, SCR_H - 26, "LEFT/RIGHT: THE OTHER SCREENS    ANY OTHER BUTTON: CLOSE", TXT_M, ACC, 0.6f + 0.4f * sinf((float)u->t * 3.f));

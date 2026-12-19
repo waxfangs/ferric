@@ -1086,9 +1086,9 @@ static void release(int b)
         if (shuttling) { engine_shuttle(0); shuttling = 0; }
         else if (tab == TAB_DECK) jump(b == B_L1 ? -1 : 1);
     }
-    if (b == B_MENU && menu_t > 0 && clock_now() - menu_t < 1.0) {
-        if (tab == TAB_DECK) { guide_open = 1; guide_page = 0; }   /* on the deck: what the buttons do */
-        tab = TAB_DECK; mark();
+    if (b == B_MENU && menu_t > 0 && clock_now() - menu_t < 1.0) {   /* help for the screen you're on */
+        guide_open = 1;
+        guide_page = tab == TAB_BENCH ? 1 : tab == TAB_SHELF ? 2 : 0;
     }
     if (b == B_MENU) menu_t = 0;
 }

@@ -509,7 +509,6 @@ static const Step RUN5[] = {
     { 21.7, K_CHECK, 0, 0, NULL, c_r_off_again, NULL },
     { 21.9, K_TAP, L_B, 0, NULL, NULL, NULL },
     { 22.2, K_CHECK, 0, 0, NULL, c_r_closed, NULL },
-    { 22.6, K_TAP, L_MENU, 0, NULL, NULL, NULL },
     { 23.2, K_SHOT, 0, 0, "61-new-tape-in-deck", NULL, NULL },
     { 24.0, K_HOLD, L_MENU, 1.6, NULL, NULL, NULL },
     { 30.0, K_QUIT, 0, 0, NULL, NULL, NULL },
@@ -533,7 +532,7 @@ static const Step RUN1[] = {
     { 7.0, K_CABLE, 0, 0, NULL, NULL },
     { 7.5, K_TAP, L_B, 0, NULL, NULL },                  /* "any button" */
     { 7.8, K_CHECK, 0, 0, NULL, c_guard_off },
-    { 8.0, K_TAP, L_MENU, 0, NULL, NULL },               /* back to the deck */
+    { 8.0, K_TABS, 1, 0, NULL, NULL },                   /* back to the deck */
     { 8.5, K_TAP, L_A, 0, NULL, NULL },                  /* arm track 1 */
     { 8.8, K_CHECK, 0, 0, NULL, c_armed },
     { 8.9, K_SHOT, 0, 0, "05a-armed", NULL },
@@ -599,7 +598,7 @@ static const Step RUN1[] = {
     { 46.9, K_TAP, L_A, 0, NULL, NULL },                 /* ...mix it down */
     { 49.0, K_CHECK, 0, 0, NULL, c_mixdown },
     { 49.2, K_SHOT, 0, 0, "11-shelf-mixdown", NULL },
-    { 49.5, K_TAP, L_MENU, 0, NULL, NULL },
+    { 49.5, K_TABS, 2, 0, NULL, NULL },                  /* back to the deck */
     /* the bench: track 1 at half speed, its loop made longer; track 2 backwards; they drift */
     { 49.7, K_TAP, L_UP, 0, NULL, NULL }, { 49.9, K_TAP, L_UP, 0, NULL, NULL },   /* track 1 */
     { 50.1, K_TAP, L_L1, 0, NULL, NULL },                /* to the start of the tape */
@@ -617,7 +616,7 @@ static const Step RUN1[] = {
     { 57.3, K_TAP, L_START, 0, NULL, NULL },             /* print track 2... */
     { 57.5, K_TAP, L_START, 0, NULL, NULL },             /* ...yes */
     { 58.0, K_CHECK, 0, 0, NULL, c_printed },
-    { 58.2, K_TAP, L_MENU, 0, NULL, NULL },
+    { 58.2, K_TABS, 3, 0, NULL, NULL },                  /* back to the deck */
     { 58.4, K_TAP, L_X, 0, NULL, NULL },                 /* X on the deck: the print is undone */
     { 58.7, K_CHECK, 0, 0, NULL, c_unprinted },
     { 58.9, K_TAP, L_A, 0, NULL, NULL },                 /* A on a benched track: refused */
@@ -629,7 +628,7 @@ static const Step RUN1[] = {
     { 78.8, K_SHOT, 0, 0, "21-setup-bring-in", NULL },
     { 79.0, K_TAP, L_A, 0, NULL, NULL },                 /* bring it in */
     { 79.5, K_CHECK, 0, 0, NULL, c_imported },
-    { 79.7, K_TAP, L_MENU, 0, NULL, NULL },
+    { 79.7, K_TABS, 1, 0, NULL, NULL },                  /* back to the deck */
     { 79.9, K_TAP, L_X, 0, NULL, NULL },
     { 80.2, K_CHECK, 0, 0, NULL, c_unimported },
     { 80.4, K_TABS, 2, 0, NULL, NULL },                  /* SHELF */
@@ -662,12 +661,12 @@ static const Step RUN1[] = {
     { 88.2, K_TAP, L_B, 0, NULL, NULL },
     { 88.6, K_CHECK, 0, 0, NULL, c_awake },
     { 88.8, K_TAP, L_B, 0, NULL, NULL },
-    { 89.0, K_TAP, L_MENU, 0, NULL, NULL },
+    { 88.95, K_TAP, L_R2, 0, NULL, NULL },               /* back to the deck */
     { 89.3, K_TAP, L_MENU, 0, NULL, NULL },              /* on the deck: what the buttons do */
     { 89.5, K_SHOT, 0, 0, "27-guide-deck", NULL },
     { 89.7, K_TAP, L_RIGHT, 0, NULL, NULL }, { 89.85, K_TAP, L_RIGHT, 0, NULL, NULL },
     { 90.0, K_TAP, L_RIGHT, 0, NULL, NULL }, { 90.15, K_TAP, L_RIGHT, 0, NULL, NULL },
-    { 90.4, K_SHOT, 0, 0, "28-guide-mixer", NULL },
+    { 90.4, K_SHOT, 0, 0, "28-guide-bench", NULL },
     { 90.6, K_TAP, L_B, 0, NULL, NULL },                 /* closes it, and doesn't play */
     { 90.9, K_CHECK, 0, 0, NULL, c_guide_closed },
     { 91.1, K_TAP, L_SELECT, 0, NULL, NULL },            /* TAPE TOOLS */

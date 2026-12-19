@@ -23,8 +23,8 @@ until you do, so the cable can't howl.
 EVERYWHERE
 B             play / stop
 L2 / R2       change screen: DECK, BENCH, SHELF, SETUP
-MENU          back to the DECK. On the DECK: what the buttons do, a page for each
-              screen (Left/Right turns the pages). Hold to quit; your tape is saved.
+MENU          what the buttons do, on whichever screen you're on (Left/Right turns
+              the pages). Hold to quit; your tape is saved.
 To close FERRIC: SETUP > QUIT FERRIC, press A twice (or hold MENU).
 
 DECK
