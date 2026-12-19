@@ -11,9 +11,11 @@
 #define FERRIC_STORE_H
 #include <stdint.h>
 #include "engine.h"
+#include "fx.h"
+#include "weather.h"
 
 #define STRIP_N 48
-#define MAX_TAPES 256
+#define MAX_TAPES 1024
 
 typedef struct {
     int id;
@@ -31,6 +33,13 @@ typedef struct {
     int used;               /* bit per track with something on it */
     uint8_t strip[STRIP_N]; /* the sound's shape, drawn on the label */
     BenchSet bench[NTRK];   /* loops on the bench */
+    long touched;           /* unix time it was last played */
+    /* its sound: the rack, where it sits, the weather, which tracks go through the rack */
+    int has_sound;
+    FxParams fx;
+    int fx_pre, fx_send;    /* fx_send: bit per track that goes through the rack */
+    int wx_on;
+    float wx_amt[NWX];
 } TapeInfo;
 
 int  store_init(void);
@@ -46,5 +55,15 @@ const char *store_last_result(void);            /* what the last background job 
 int  store_erase(int id);
 void store_name(unsigned seed, char *out, int n);
 float store_age(const TapeInfo *t);            /* how worn it is, 0 (new) .. 1 (played to bits) */
+
+/* the shelf */
+int  store_copy(const TapeInfo *src, TapeInfo *made);   /* a new tape with the same sound (copies in the background) */
+int  store_unerase(void);                    /* the last tape taken off the shelf, back on it: its id, 0 if none */
+long store_preview(const TapeInfo *t, float *lr, long max);   /* a stereo mix from its loop (or start), for a quick listen */
+
+/* bringing a sound in: a 16-bit WAV, any rate, mono or stereo, onto a track from 'at'.
+ * Frames laid down, 0 if it couldn't be read, -1 if it isn't 16-bit, -2 if the track is on the bench. */
+long store_import(const char *path, int trk, long at);
+int  store_list_wavs(char names[][64], int max);   /* bring-in/ and mixdowns/, as "folder/file.wav" */
 
 #endif

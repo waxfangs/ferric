@@ -1,4 +1,4 @@
-FERRIC 0.3.0 - a four track tape recorder for the TrimUI Brick Pro.
+FERRIC 0.4.0 - a four track tape recorder for the TrimUI Brick Pro.
 
 Plug your synth into the USB adapter, record up to four tracks on a tape,
 loop any part of it, and keep every tape on a shelf.
@@ -44,7 +44,7 @@ L1 / R1       choose what Left/Right moves: START edge, END edge, or SPLICE
 Left / Right  move it (hold to go faster)
 Up / Down     varispeed: pitch moves with speed, like real tape
 Y             1/2 speed, double speed, normal
-X             backwards / forwards
+X             forwards / backwards / GRAINS (short pieces scattered round the loop)
 START         print it onto the track (press twice): along the whole tape, or
               into the deck loop if one is on. X on the DECK undoes it.
 SELECT        clear the bench for this track
@@ -59,6 +59,9 @@ X             FREEZE: the SMEAR pedal holds what it hears (X again lets go)
 SELECT        where the rack sits: on what you hear (the tape stays clean,
               mixdowns include it) or before the record head (takes go onto
               tape through it)
+START         TAPE WHAT YOU HEAR: everything, drift and accidents included, goes
+              into a stereo WAV in mixdowns/ (START again to stop). Bring it back
+              onto a track from SETUP > BRING IN A WAV.
 
 WEATHER  (chance, on purpose)
 Up / Down     choose: SPEED (bench loops wander), KNOBS (pedals turn themselves),
@@ -69,29 +72,42 @@ Y             ACCIDENT: a few things go differently (bench loops, pedals, pans,
               mutes). Nothing recorded is ever touched.
 X             undo the last accident (again for the ones before, up to 16)
 SELECT        KEEP: the drift as it is now becomes your settings (X undoes)
+START         tape what you hear (as on the FX screen)
 The drift rides on top of your settings and is never saved into them.
 Mixdowns include the dropouts and wear, not the drift.
 
 MIXER
 Up / Down     level      Hold Y + Left / Right   pan
 A             mute       X                       solo
+Hold Y + A    this track goes through the rack (FX) or stays dry (DRY)
 START         bounce: mix the other playing tracks onto this one (press twice)
 SELECT        clear this track (press twice; X on the DECK undoes it)
 
 SHELF
-D-pad         browse your tapes
+D-pad         browse your tapes       L1 / R1   a page at a time
 A             put that tape in the deck
+Hold A        a quick listen (20 s from its loop or start), the deck stays as it is
 Y             a new blank tape
 X             a new name for it
-SELECT        mix it down to a stereo WAV in mixdowns/
+SELECT        more: COPY THIS TAPE (try something wild on the copy), MIX IT DOWN
+              to a stereo WAV, THE OLD NAME BACK, BRING BACK THE LAST ERASED,
+              SORT newest first or last played first
 START         take it off the shelf (press twice; it goes to erased/, never deleted)
 
 Tapes wear as they're played: on the shelf the labels yellow, the shells
 scuff, corners peel. With WEAR turned up, worn tapes sound it too.
 
+SETUP also has
+BRING IN A WAV  16-bit WAVs from bring-in/ (and your mixdowns and taped output):
+              Left/Right chooses, A lays it on the track chosen on the DECK from
+              where the tape is. X on the DECK undoes it.
+POCKET MODE   A: the screen goes dark and the buttons lock; everything keeps
+              running. Hold L1 + R1 together to wake it.
+
 SAVING
 A blank tape you never record on doesn't clutter the shelf. Tapes save themselves whenever the tape stops, and every 45 seconds while it
-plays. Each tape is a folder in tapes/ with its four tracks as WAV files, so you
+plays. Each tape keeps its own sound too: the pedals, where the rack sits, the weather
+and which tracks are dry come back when you load it. Each tape is a folder in tapes/ with its four tracks as WAV files, so you
 can copy them to a computer and keep working in a DAW.
 
 If something goes wrong, ferric-log.txt and launch-log.txt in this folder say what.

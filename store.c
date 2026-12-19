@@ -8,6 +8,7 @@
 #include <unistd.h>
 #include <pthread.h>
 #include <sys/stat.h>
+#include <strings.h>
 #include "store.h"
 #include "log.h"
 
@@ -39,6 +40,7 @@ int store_init(void)
     mkdir("tapes", 0755);
     mkdir("mixdowns", 0755);
     mkdir("erased", 0755);
+    mkdir("bring-in", 0755);
     struct stat st;
     return stat("tapes", &st) == 0;
 }
@@ -56,7 +58,12 @@ static int write_info(const TapeInfo *t)
     if (!f) return 0;
     fprintf(f, "name %s\ncreated %ld\nlength %ld\nrate %d\nloop %d %ld %ld\nseed %u\nplays %d\nused %d\n",
             t->name, t->created, t->len, t->rate, t->loop_on, t->loop_in, t->loop_out, t->seed, t->plays, t->used);
-    fprintf(f, "worn %.2f\n", t->worn);
+    fprintf(f, "worn %.2f\ntouched %ld\n", t->worn, t->touched);
+    if (t->has_sound) {
+        fprintf(f, "fxpre %d\nsends %d\nweather %d\n", t->fx_pre, t->fx_send, t->wx_on);
+        for (int i = 0; i < NPEDAL; i++) fprintf(f, "fx%d %d %.3f %.3f\n", i + 1, t->fx.on[i], t->fx.k1[i], t->fx.k2[i]);
+        for (int i = 0; i < NWX; i++) fprintf(f, "wx%d %.2f\n", i + 1, t->wx_amt[i]);
+    }
     for (int k = 0; k < NTRK; k++)
         fprintf(f, "track%d %.3f %.3f %d %d\n", k + 1, t->vol[k], t->pan[k], t->mute[k], t->solo[k]);
     for (int k = 0; k < NTRK; k++) {
@@ -78,7 +85,8 @@ static int read_info(int id, TapeInfo *t)
     FILE *f = fopen(path, "r");
     if (!f) return 0;
     memset(t, 0, sizeof(*t));
-    t->id = id; t->rate = 48000;
+    t->id = id; t->rate = 48000; t->fx_send = 15;
+    fx_defaults(&t->fx);
     for (int k = 0; k < NTRK; k++) t->vol[k] = .8f;
     char line[256];
     while (fgets(line, sizeof(line), f)) {
@@ -96,6 +104,12 @@ static int read_info(int id, TapeInfo *t)
         else if (!strcmp(k, "plays")) t->plays = atoi(v);
         else if (!strcmp(k, "worn")) t->worn = (float)atof(v);
         else if (!strcmp(k, "used")) t->used = atoi(v);
+        else if (!strcmp(k, "touched")) t->touched = atol(v);
+        else if (!strcmp(k, "fxpre")) { t->fx_pre = atoi(v); t->has_sound = 1; }
+        else if (!strcmp(k, "sends")) t->fx_send = atoi(v);
+        else if (!strcmp(k, "weather")) t->wx_on = atoi(v);
+        else if (!strncmp(k, "fx", 2) && k[2] >= '1' && k[2] <= '0' + NPEDAL && !k[3]) { int i = k[2] - '1'; sscanf(v, "%d %f %f", &t->fx.on[i], &t->fx.k1[i], &t->fx.k2[i]); }
+        else if (!strncmp(k, "wx", 2) && k[2] >= '1' && k[2] <= '0' + NWX && !k[3]) t->wx_amt[k[2] - '1'] = (float)atof(v);
         else if (!strncmp(k, "track", 5)) {
             int n = atoi(k + 5) - 1;
             if (n >= 0 && n < NTRK) sscanf(v, "%f %f %d %d", &t->vol[n], &t->pan[n], &t->mute[n], &t->solo[n]);
@@ -159,7 +173,8 @@ int store_new(TapeInfo *t)
     t->created = (long)time(NULL);
     t->seed = hash((unsigned)t->created ^ (unsigned)(t->id * 2654435761u) ^ (unsigned)clock());
     store_name(t->seed, t->name, sizeof(t->name));
-    t->rate = 48000;
+    t->rate = 48000; t->fx_send = 15;
+    fx_defaults(&t->fx);
     for (int k = 0; k < NTRK; k++) t->vol[k] = .8f;
     return write_info(t);
 }
@@ -200,15 +215,14 @@ static int write_track(const char *dir, int k, long len, int rate)
     return rename(tmp, path) == 0;
 }
 
-static long read_track(const char *dir, int k, long cap)
+/* a WAV, left at the start of its sound. bits -1 if it isn't plain PCM */
+static FILE *wav_open(const char *path, int *ch, int *bits, int *rate, long *frames)
 {
-    char path[96];
-    snprintf(path, sizeof(path), "%s/t%d.wav", dir, k + 1);
+    *ch = 1; *bits = 0; *rate = 48000; *frames = 0;
     FILE *f = fopen(path, "rb");
-    if (!f) return 0;
+    if (!f) return NULL;
     unsigned char h[12];
-    if (fread(h, 1, 12, f) != 12 || memcmp(h, "RIFF", 4) || memcmp(h + 8, "WAVE", 4)) { fclose(f); return 0; }
-    int ch = 1, bits = 16;
+    if (fread(h, 1, 12, f) != 12 || memcmp(h, "RIFF", 4) || memcmp(h + 8, "WAVE", 4)) { fclose(f); return NULL; }
     long data = -1;
     for (;;) {
         unsigned char c[8];
@@ -217,14 +231,28 @@ static long read_track(const char *dir, int k, long cap)
         if (!memcmp(c, "fmt ", 4)) {
             unsigned char fm[16];
             if (sz < 16 || fread(fm, 1, 16, f) != 16) break;
-            ch = fm[2] | fm[3] << 8;
-            bits = fm[14] | fm[15] << 8;
+            int fmt = fm[0] | fm[1] << 8;
+            *ch = fm[2] | fm[3] << 8;
+            *rate = (int)(fm[4] | fm[5] << 8 | fm[6] << 16 | (unsigned)fm[7] << 24);
+            *bits = (fmt == 1 || fmt == 0xFFFE) ? fm[14] | fm[15] << 8 : -1;
             fseek(f, (long)sz - 16 + (sz & 1), SEEK_CUR);
         } else if (!memcmp(c, "data", 4)) { data = (long)sz; break; }
         else fseek(f, (long)sz + (sz & 1), SEEK_CUR);
     }
-    if (data < 0 || bits != 16 || ch < 1) { fclose(f); return 0; }
-    long frames = data / (2 * ch);
+    if (data < 0 || *ch < 1 || *rate <= 0) { fclose(f); return NULL; }
+    *frames = *bits > 0 ? data / ((*bits / 8) * *ch) : 0;
+    return f;
+}
+
+static long read_track(const char *dir, int k, long cap)
+{
+    char path[96];
+    snprintf(path, sizeof(path), "%s/t%d.wav", dir, k + 1);
+    int ch, bits, rate;
+    long frames;
+    FILE *f = wav_open(path, &ch, &bits, &rate, &frames);
+    if (!f) return 0;
+    if (bits != 16) { fclose(f); return 0; }
     if (frames > cap) frames = cap;
     int16_t *dst = engine_track(k);
     static int16_t buf[1 << 16];
@@ -298,11 +326,11 @@ void store_capture(TapeInfo *t)
 
 /* ---------- background jobs ---------- */
 
-enum { JOB_SAVE, JOB_EXPORT };
+enum { JOB_SAVE, JOB_EXPORT, JOB_COPY };
 static pthread_t th;
 static volatile int busy;
 static int started;
-static struct { int kind; TapeInfo t; unsigned tracks; } job;
+static struct { int kind; TapeInfo t; unsigned tracks; int src; } job;
 static char result[64];
 
 static void *worker(void *arg)
@@ -311,7 +339,26 @@ static void *worker(void *arg)
     char dir[64];
     folder(job.t.id, dir, sizeof(dir));
     mkdir(dir, 0755);
-    if (job.kind == JOB_SAVE) {
+    if (job.kind == JOB_COPY) {
+        char from[64], a[96], b[96];
+        folder(job.src, from, sizeof(from));
+        int ok = 1;
+        static char buf[1 << 16];
+        for (int k = 0; k < NTRK && ok; k++) {
+            snprintf(a, sizeof(a), "%s/t%d.wav", from, k + 1);
+            snprintf(b, sizeof(b), "%s/t%d.wav", dir, k + 1);
+            FILE *fi = fopen(a, "rb");
+            if (!fi) continue;
+            FILE *fo = fopen(b, "wb");
+            if (!fo) { fclose(fi); ok = 0; break; }
+            size_t r;
+            while ((r = fread(buf, 1, sizeof(buf), fi)) > 0) if (fwrite(buf, 1, r, fo) != r) { ok = 0; break; }
+            fclose(fi);
+            ok &= fclose(fo) == 0;
+        }
+        sync();
+        snprintf(result, sizeof(result), ok ? "COPIED: %s" : "COULDN'T COPY THE TAPE", job.t.name);
+    } else if (job.kind == JOB_SAVE) {
         int ok = 1;
         for (int k = 0; k < NTRK; k++) if (job.tracks & (1u << k)) ok &= write_track(dir, k, job.t.len, job.t.rate);
         ok &= write_info(&job.t);
@@ -351,7 +398,7 @@ static void *worker(void *arg)
 static void run(int kind, const TapeInfo *t, unsigned tracks)
 {
     store_wait();
-    job.kind = kind; job.t = *t; job.tracks = tracks;
+    job.kind = kind; job.t = *t; job.tracks = tracks; job.src = (int)tracks;
     busy = 1;
     if (pthread_create(&th, NULL, worker, NULL) != 0) { worker(NULL); return; }
     started = 1;
@@ -380,4 +427,168 @@ float store_age(const TapeInfo *t)
     if (!t) return 0.f;
     float x = 0.04f * (float)t->plays + 0.03f * t->worn;
     return x <= 0.f ? 0.f : 1.f - expf(-x);
+}
+
+/* ---------- the shelf ---------- */
+
+int store_copy(const TapeInfo *src, TapeInfo *made)
+{
+    store_wait();
+    TapeInfo n = *src;
+    n.id = next_id();
+    n.created = (long)time(NULL);
+    n.touched = 0; n.plays = 0; n.worn = 0.f;
+    /* AMBER ROOM -> AMBER ROOM 2 -> AMBER ROOM 3 (short enough for the shelf's labels) */
+    const char *sp = strrchr(src->name, ' ');
+    int num = sp ? atoi(sp + 1) : 0;
+    if (num > 0) snprintf(n.name, sizeof(n.name), "%.*s %d", (int)(sp - src->name), src->name, num + 1);
+    else snprintf(n.name, sizeof(n.name), "%.26s 2", src->name);
+    if (!write_info(&n)) return 0;
+    run(JOB_COPY, &n, (unsigned)src->id);
+    if (made) *made = n;
+    return n.id;
+}
+
+int store_unerase(void)
+{
+    store_wait();
+    DIR *d = opendir("erased");
+    if (!d) return 0;
+    struct dirent *e;
+    char best[300] = "";
+    long best_t = -1;
+    while ((e = readdir(d))) {
+        if (strncmp(e->d_name, "tape-", 5)) continue;
+        char p[300];
+        struct stat st;
+        snprintf(p, sizeof(p), "erased/%.250s", e->d_name);
+        if (stat(p, &st) == 0 && (long)st.st_ctime >= best_t) { best_t = (long)st.st_ctime; snprintf(best, sizeof(best), "%s", p); }
+    }
+    closedir(d);
+    if (!best[0]) return 0;
+    int id = 0;
+    sscanf(best, "erased/tape-%d", &id);
+    char to[64];
+    struct stat st;
+    folder(id, to, sizeof(to));
+    if (id <= 0 || stat(to, &st) == 0) { id = next_id(); folder(id, to, sizeof(to)); }
+    if (rename(best, to) != 0) return 0;
+    TapeInfo t;
+    if (read_info(id, &t)) write_info(&t);
+    return id;
+}
+
+long store_preview(const TapeInfo *t, float *lr, long max)
+{
+    store_wait();
+    char dir[64], path[96];
+    folder(t->id, dir, sizeof(dir));
+    long from = t->loop_on && t->loop_out > t->loop_in ? t->loop_in : 0, n = 0;
+    memset(lr, 0, sizeof(float) * 2 * (size_t)max);
+    int anysolo = 0;
+    for (int k = 0; k < NTRK; k++) anysolo |= t->solo[k];
+    static int16_t buf[1 << 16];
+    for (int k = 0; k < NTRK; k++) {
+        if (!(t->used & (1 << k)) || t->mute[k] || (anysolo && !t->solo[k])) continue;
+        float th = (t->pan[k] + 1.f) * 0.78539816f, a = t->vol[k] * 1.41421356f * cosf(th), b = t->vol[k] * 1.41421356f * sinf(th);
+        snprintf(path, sizeof(path), "%s/t%d.wav", dir, k + 1);
+        int ch, bits, rate;
+        long frames;
+        FILE *f = wav_open(path, &ch, &bits, &rate, &frames);
+        if (!f) continue;
+        if (bits != 16 || from >= frames) { fclose(f); continue; }
+        fseek(f, from * 2L * ch, SEEK_CUR);
+        long want = frames - from < max ? frames - from : max, got = 0;
+        while (got < want) {
+            long m = want - got;
+            if (m * ch > (1 << 16)) m = (1 << 16) / ch;
+            size_t r = fread(buf, 2 * (size_t)ch, (size_t)m, f);
+            if (!r) break;
+            for (size_t i = 0; i < r; i++) { float v = buf[i * (size_t)ch] / 32768.f; lr[2 * (got + (long)i)] += v * a; lr[2 * (got + (long)i) + 1] += v * b; }
+            got += (long)r;
+        }
+        fclose(f);
+        if (got > n) n = got;
+    }
+    for (long i = 0; i < 2 * n; i++) { float v = lr[i]; lr[i] = v > 0.95f ? 0.95f : v < -0.95f ? -0.95f : v; }
+    long fe = n < 960 ? n / 2 : 480;   /* the ends fade, so a short listen doesn't click */
+    for (long i = 0; i < fe; i++) {
+        float g = (float)i / (float)fe;
+        lr[2 * i] *= g; lr[2 * i + 1] *= g; lr[2 * (n - 1 - i)] *= g; lr[2 * (n - 1 - i) + 1] *= g;
+    }
+    return n;
+}
+
+/* one source frame, its channels mixed to mono */
+static float mono_at(const int16_t *buf, long j, int ch)
+{
+    float a = 0.f;
+    for (int c = 0; c < ch; c++) a += buf[(size_t)j * (size_t)ch + (size_t)c];
+    return a / (float)ch;
+}
+
+long store_import(const char *path, int trk, long at)
+{
+    store_wait();
+    int ch, bits, rate;
+    long frames;
+    FILE *f = wav_open(path, &ch, &bits, &rate, &frames);
+    if (!f) return 0;
+    if (bits != 16) { fclose(f); return -1; }
+    EngineView v;
+    engine_view(&v);
+    if (at < 0) at = 0;
+    double step = (double)rate / (double)v.rate;   /* source frames per tape sample */
+    long end = at + (long)((double)frames / step);
+    if (end > v.cap) end = v.cap;
+    if (end <= at) { fclose(f); return 0; }
+    if (!engine_import_begin(trk, end)) { fclose(f); return -2; }
+    int16_t *dst = engine_track(trk);
+    static int16_t buf[1 << 16];
+    long have = 0, base = 0;   /* buf holds source frames base .. base+have-1 */
+    float prev = 0.f;          /* the frame just before buf */
+    long w = at;
+    double sp = 0.0;
+    int eof = 0;
+    while (w < end) {
+        long i0 = (long)sp;
+        while (!eof && i0 + 1 >= base + have) {
+            if (have > 0) prev = mono_at(buf, have - 1, ch);
+            base += have;
+            size_t r = fread(buf, 2 * (size_t)ch, (size_t)((1 << 16) / ch), f);
+            have = (long)r;
+            if (!r) eof = 1;
+        }
+        long j = i0 - base;
+        if (j >= have) break;
+        float a = j < 0 ? prev : mono_at(buf, j, ch);
+        float b = j + 1 < have ? mono_at(buf, j + 1, ch) : a;
+        float s = a + (b - a) * (float)(sp - (double)i0);
+        dst[w++] = (int16_t)lrintf(s > 32767.f ? 32767.f : s < -32767.f ? -32767.f : s);
+        sp += step;
+    }
+    fclose(f);
+    engine_import_end(trk, w);
+    return w - at;
+}
+
+static int by_name(const void *a, const void *b) { return strcmp((const char *)a, (const char *)b); }
+int store_list_wavs(char names[][64], int max)
+{
+    int n = 0;
+    const char *dirs[2] = { "bring-in", "mixdowns" };
+    for (int k = 0; k < 2; k++) {
+        DIR *d = opendir(dirs[k]);
+        if (!d) continue;
+        struct dirent *e;
+        int first = n;
+        while ((e = readdir(d)) && n < max) {
+            size_t l = strlen(e->d_name);
+            if (l < 5 || l > 50 || e->d_name[0] == '.' || strcasecmp(e->d_name + l - 4, ".wav")) continue;
+            snprintf(names[n++], 64, "%s/%s", dirs[k], e->d_name);
+        }
+        closedir(d);
+        qsort(names[first], (size_t)(n - first), 64, by_name);
+    }
+    return n;
 }

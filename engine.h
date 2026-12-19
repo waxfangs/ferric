@@ -50,6 +50,9 @@ typedef struct {
     double bench_src[NTRK]; /* where on the tape each benched track is reading */
     float bench_phase[NTRK];/* 0..1 round its own loop */
     int fx_pre;             /* the rack is before the record head */
+    int fx_send[NTRK];      /* each track goes through the rack (1) or stays dry (0) */
+    int outrec;             /* what you hear is being taped to a file */
+    int previewing;         /* a quick listen from the shelf is playing */
     float drop[NTRK];       /* how deep each track is dropping out now (weather), 0 none */
     float wx_semi[NTRK], wx_vol[NTRK], wx_drop, wx_wear;   /* the weather the engine was last given */
 } EngineView;
@@ -57,7 +60,7 @@ typedef struct {
 /* the BENCH: a track can loop on its own, at its own speed, forwards or back,
  * while the tape rolls. Live until printed. */
 typedef struct {
-    int on, rev;
+    int on, rev;            /* rev: 0 forwards, 1 backwards, 2 grains (scattered round the loop) */
     long in, out;           /* the stretch of tape it loops */
     long shift;             /* where in that stretch it starts (the splice stays at in/out) */
     float semi;             /* varispeed in semitones, -24..24 (pitch moves with speed) */
@@ -122,6 +125,18 @@ struct FxParams;
 void engine_fx_set(const struct FxParams *p);
 void engine_fx_get(struct FxParams *p);
 void engine_set_fx_pre(int pre);    /* 1: before the record head (goes onto tape), 0: on what you hear */
+void engine_set_fx_send(int trk, int on);   /* this track through the rack, or dry */
+
+/* taping what you hear: the output, as heard, into a ring the main thread empties */
+void engine_outrec(int on);
+int  engine_outrec_take(int16_t *lr, int max);  /* stereo frames waiting, up to max */
+
+/* a quick listen from the shelf: plays lr (stereo) in place of the tape; NULL stops (with a fade) */
+void engine_preview(const float *lr, long frames);
+
+/* bringing a sound in: begin keeps the track for undo up to 'end', end lays it down */
+int  engine_import_begin(int trk, long end);   /* 0 if the track is on the bench */
+void engine_import_end(int trk, long end);
 void engine_render_begin(void);     /* before engine_render_mix from the start of the tape */
 
 /* tapes on the card (main thread, see store.c) */

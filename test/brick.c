@@ -267,6 +267,43 @@ static void c_wx_on(void)
 static void c_accident(void) { Snap s; snap(&s); check(memcmp(&s, &snap0, sizeof(s)) != 0, "Y: an accident happened"); }
 static void c_accident_undone(void) { Snap s; snap(&s); check(memcmp(&s, &snap0, sizeof(s)) == 0, "X: and it's undone, exactly"); }
 
+/* 0.4: sends, grains, taping the output, bringing a WAV in, copying, a quick listen, pocket mode */
+static void c_dry(void) { EngineView v; engine_view(&v); check(!v.fx_send[1] && v.fx_send[0], "MIXER Y+A: track 2 stays dry, the others go through the rack"); }
+static void c_grains(void)
+{
+    BenchSet b; engine_bench_get(1, &b); EngineView v; engine_view(&v);
+    check(b.on && b.rev == 2 && v.peak[1] > 0.01f, "BENCH X again: track 2 plays as grains, and they sound");
+}
+static char live_path[400];
+static void c_taped(void)
+{
+    DIR *d = opendir("mixdowns"); struct dirent *e; live_path[0] = 0;
+    while (d && (e = readdir(d))) if (!strncmp(e->d_name, "live-", 5)) snprintf(live_path, sizeof(live_path), "mixdowns/%s", e->d_name);
+    if (d) closedir(d);
+    long sz = live_path[0] ? fsize(live_path) : -1;
+    check(sz > 44 + 2L * SR * 4, "START on FX: what you hear is taped to a stereo WAV (about 2.5 s)");
+    FILE *f = live_path[0] ? fopen(live_path, "rb") : NULL;
+    unsigned char h[44] = { 0 };
+    if (f) { if (fread(h, 1, 44, f) != 44) memset(h, 0, 44); fclose(f); }
+    long data = (long)(h[40] | h[41] << 8 | h[42] << 16 | (unsigned)h[43] << 24);
+    check(data == sz - 44, "and its WAV header says exactly how long it is");
+}
+static void c_imported(void) { EngineView v; engine_view(&v); check(v.used[3] && rms_track(3, 0.5, 3) > 0.01, "SETUP > BRING IN A WAV: the mixdown is on track 4"); }
+static void c_unimported(void) { EngineView v; engine_view(&v); check(!v.used[3], "X on the deck takes it off again"); }
+static void c_copied(void)
+{
+    long a = fsize("tapes/tape-0001/t1.wav"), b = fsize("tapes/tape-0002/t1.wav");
+    FILE *f = fopen("tapes/tape-0002/tape.txt", "r"); char l[128], nm[64] = ""; int fx = 0;
+    while (f && fgets(l, sizeof(l), f)) { if (!strncmp(l, "name ", 5)) snprintf(nm, sizeof(nm), "%s", l + 5); if (!strncmp(l, "fx3 1", 5)) fx = 1; }
+    if (f) fclose(f);
+    check(count_tapes() == 2 && a > 44 && a == b, "SELECT > COPY: a second tape with the same tracks");
+    check(strstr(nm, " 2") != NULL && fx, "named ... 2, and it keeps the tape's sound (the echo)");
+}
+static void c_listening(void) { EngineView v; engine_view(&v); check(v.previewing && v.out_peak > 0.01f && !v.playing, "hold A on the copy: a quick listen, the deck tape stays put"); }
+static void c_listened(void) { EngineView v; engine_view(&v); check(!v.previewing && v.used[0], "let go: it stops, and the deck still has its tape"); }
+static void c_pocket(void) { EngineView v; engine_view(&v); check(!v.playing, "POCKET MODE: B does nothing, the buttons are locked"); }
+static void c_awake(void) { EngineView v; engine_view(&v); check(v.playing, "L1 + R1 held: awake, and B plays again"); }
+
 static const Step RUN1[] = {
     { 0.8, K_SHOT, 0, 0, "01-first-run-guide", NULL },
     { 0.9, K_CHECK, 0, 0, NULL, c_guide },
@@ -339,7 +376,9 @@ static const Step RUN1[] = {
     { 45.0, K_TAP, L_A, 0, NULL, NULL },                 /* load the first tape again */
     { 46.0, K_CHECK, 0, 0, NULL, c_blank_dropped },
     { 46.1, K_TABS, 5, 0, NULL, NULL },
-    { 46.6, K_TAP, L_SELECT, 0, NULL, NULL },            /* mixdown */
+    { 46.6, K_TAP, L_SELECT, 0, NULL, NULL },            /* the tape's menu... */
+    { 46.75, K_TAP, L_DOWN, 0, NULL, NULL },
+    { 46.9, K_TAP, L_A, 0, NULL, NULL },                 /* ...mix it down */
     { 49.0, K_CHECK, 0, 0, NULL, c_mixdown },
     { 49.2, K_SHOT, 0, 0, "11-shelf-mixdown", NULL },
     { 49.5, K_TAP, L_MENU, 0, NULL, NULL },
@@ -392,8 +431,61 @@ static const Step RUN1[] = {
     { 68.1, K_CHECK, 0, 0, NULL, c_accident_undone },
     { 68.3, K_TAP, L_B, 0, NULL, NULL },
     { 68.5, K_TAP, L_MENU, 0, NULL, NULL },
-    { 69.0, K_HOLD, L_MENU, 1.6, NULL, NULL },           /* hold MENU: quit */
-    { 80.0, K_QUIT, 0, 0, NULL, NULL },
+    /* 0.4 */
+    { 68.7, K_TABS, 4, 0, NULL, NULL },                  /* MIXER */
+    { 69.2, K_HOLD, L_Y, 0.6, NULL, NULL },
+    { 69.4, K_TAP, L_A, 0, NULL, NULL },                 /* Y+A: track 2 dry */
+    { 70.0, K_CHECK, 0, 0, NULL, c_dry },
+    { 70.2, K_TAP, L_MENU, 0, NULL, NULL },
+    { 70.4, K_TABS, 1, 0, NULL, NULL },                  /* BENCH */
+    { 70.7, K_TAP, L_X, 0, NULL, NULL },                 /* backwards -> grains */
+    { 71.0, K_TAP, L_B, 0, NULL, NULL },
+    { 72.5, K_CHECK, 0, 0, NULL, c_grains },
+    { 72.6, K_SHOT, 0, 0, "19-grains", NULL },
+    { 72.8, K_TABS, 1, 0, NULL, NULL },                  /* FX */
+    { 73.1, K_TAP, L_START, 0, NULL, NULL },             /* tape what you hear */
+    { 75.5, K_SHOT, 0, 0, "20-taping", NULL },
+    { 75.6, K_TAP, L_START, 0, NULL, NULL },
+    { 75.8, K_TAP, L_B, 0, NULL, NULL },
+    { 76.2, K_CHECK, 0, 0, NULL, c_taped },
+    { 76.4, K_TAP, L_MENU, 0, NULL, NULL },
+    { 76.6, K_TAP, L_RIGHT, 0, NULL, NULL }, { 76.8, K_TAP, L_RIGHT, 0, NULL, NULL },   /* track 4 */
+    { 76.95, K_TAP, L_L1, 0, NULL, NULL }, { 77.1, K_TAP, L_L1, 0, NULL, NULL },   /* back to the start */
+    { 77.2, K_TABS, 6, 0, NULL, NULL },                  /* SETUP */
+    { 77.8, K_TAP, L_DOWN, 0, NULL, NULL }, { 77.95, K_TAP, L_DOWN, 0, NULL, NULL }, { 78.1, K_TAP, L_DOWN, 0, NULL, NULL },
+    { 78.25, K_TAP, L_DOWN, 0, NULL, NULL }, { 78.4, K_TAP, L_DOWN, 0, NULL, NULL }, { 78.55, K_TAP, L_DOWN, 0, NULL, NULL },
+    { 78.8, K_SHOT, 0, 0, "21-setup-bring-in", NULL },
+    { 79.0, K_TAP, L_A, 0, NULL, NULL },                 /* bring it in */
+    { 79.5, K_CHECK, 0, 0, NULL, c_imported },
+    { 79.7, K_TAP, L_MENU, 0, NULL, NULL },
+    { 79.9, K_TAP, L_X, 0, NULL, NULL },
+    { 80.2, K_CHECK, 0, 0, NULL, c_unimported },
+    { 80.4, K_TABS, 5, 0, NULL, NULL },                  /* SHELF */
+    { 80.8, K_TAP, L_SELECT, 0, NULL, NULL },
+    { 81.0, K_TAP, L_A, 0, NULL, NULL },                 /* copy */
+    { 83.0, K_CHECK, 0, 0, NULL, c_copied },
+    { 83.1, K_SHOT, 0, 0, "22-shelf-copied", NULL },
+    { 83.3, K_HOLD, L_A, 1.5, NULL, NULL },              /* a quick listen */
+    { 84.3, K_CHECK, 0, 0, NULL, c_listening },
+    { 84.4, K_SHOT, 0, 0, "23-listening", NULL },
+    { 85.0, K_CHECK, 0, 0, NULL, c_listened },
+    { 85.2, K_TAP, L_SELECT, 0, NULL, NULL },
+    { 85.4, K_SHOT, 0, 0, "24-shelf-menu", NULL },
+    { 85.6, K_TAP, L_SELECT, 0, NULL, NULL },
+    { 85.8, K_TABS, 1, 0, NULL, NULL },                  /* SETUP */
+    { 86.1, K_TAP, L_DOWN, 0, NULL, NULL },              /* POCKET MODE */
+    { 86.3, K_TAP, L_A, 0, NULL, NULL },
+    { 86.9, K_SHOT, 0, 0, "25-pocket", NULL },
+    { 87.0, K_TAP, L_B, 0, NULL, NULL },
+    { 87.3, K_CHECK, 0, 0, NULL, c_pocket },
+    { 87.4, K_HOLD, L_L1, 0.5, NULL, NULL },
+    { 87.45, K_HOLD, L_R1, 0.5, NULL, NULL },
+    { 88.2, K_TAP, L_B, 0, NULL, NULL },
+    { 88.6, K_CHECK, 0, 0, NULL, c_awake },
+    { 88.8, K_TAP, L_B, 0, NULL, NULL },
+    { 89.0, K_TAP, L_MENU, 0, NULL, NULL },
+    { 89.5, K_HOLD, L_MENU, 1.6, NULL, NULL },           /* hold MENU: quit */
+    { 100.0, K_QUIT, 0, 0, NULL, NULL },
 };
 
 /* run 2 */
@@ -420,6 +512,11 @@ static void c_bench_back(void)
     check(a.on && a.semi == -12.f && b.on && b.rev, "the bench came back with the tape (track 1 at half speed, track 2 backwards)");
     check(p.on[PD_ECHO] && p.k1[PD_ECHO] > 0.4f && !p.freeze, "the rack came back as it was (not frozen)");
 }
+static void c_sound_back(void)
+{
+    EngineView v; engine_view(&v);
+    check(!v.fx_send[1] && v.fx_send[0], "the tape kept its own sound: track 2 is still dry");
+}
 static void c_wx_back(void)
 {
     EngineView v; engine_view(&v);
@@ -437,6 +534,7 @@ static const Step RUN2[] = {
     { 3.8, K_SHOT, 0, 0, "13-setup", NULL },
     { 3.4, K_CHECK, 0, 0, NULL, c_plays },
     { 3.45, K_CHECK, 0, 0, NULL, c_wx_back },
+    { 3.46, K_CHECK, 0, 0, NULL, c_sound_back },
     { 4.0, K_HOLD, L_MENU, 1.6, NULL, NULL },
     { 8.0, K_QUIT, 0, 0, NULL, NULL },
 };

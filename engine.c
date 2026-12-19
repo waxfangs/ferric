@@ -76,6 +76,23 @@ static BenchSet u_bench;
 static Fx *rack, *r_rack;
 static FxParams rack_p;
 static int fx_pre;
+static int fxsend[NTRK] = { 1, 1, 1, 1 };
+
+/* taping what you hear */
+#define OR_N (1 << 18)              /* frames, about five seconds */
+static int16_t *orbuf;
+static unsigned or_w, or_r;
+static int or_on;
+
+/* a quick listen */
+static const float *pv_buf;
+static long pv_n, pv_p;
+static float pv_g, pv_tgt;
+
+/* grains on the bench: a few short windows scattered round the loop */
+#define NGR 6
+typedef struct { uint32_t rng; double p[NGR]; float age[NGR], len[NGR], next; } GrainSt;
+static GrainSt gst[NTRK], r_gst[NTRK];
 _Static_assert(NPEDAL == 6, "WeatherNow has room for six pedals");
 
 /* the weather */
@@ -114,7 +131,8 @@ int engine_init(int rate, int max_minutes)
         if (!T[t] || !OV[t]) return 0;
     }
     UB = calloc((size_t)CAP + 2, sizeof(int16_t));
-    if (!UB) return 0;
+    orbuf = calloc((size_t)OR_N * 2, sizeof(int16_t));
+    if (!UB || !orbuf) return 0;
     rack = fx_new(RATE); r_rack = fx_new(RATE);
     if (!rack || !r_rack) return 0;
     fx_defaults(&rack_p);
@@ -173,6 +191,30 @@ static float bench_read(const int16_t *b, long lim, const BenchSet *s, double ph
         v = v * g + brd_at(b, lim, q) * (1.f - g);
     }
     return v;
+}
+static inline float gr_u01(uint32_t *r) { if (!*r) *r = 0x9E3779B9u; uint32_t x = *r; x ^= x << 13; x ^= x >> 17; x ^= x << 5; *r = x; return (float)(x >> 8) * (1.f / 16777216.f); }
+static float grain_read(const int16_t *b, long lim, const BenchSet *s, GrainSt *g, double ratio)
+{
+    double L = (double)(s->out - s->in);
+    float glen = fminf(0.25f * (float)RATE, fmaxf(0.03f * (float)RATE, (float)L * 0.25f));
+    if (--g->next <= 0.f) {
+        for (int k = 0; k < NGR; k++) if (g->age[k] >= g->len[k]) {
+            g->len[k] = glen * (0.6f + 0.8f * gr_u01(&g->rng));
+            double room = L - (double)g->len[k] * ratio;
+            g->p[k] = (double)s->in + (room > 0 ? room * gr_u01(&g->rng) : 0.0);
+            g->age[k] = 0.f;
+            break;
+        }
+        g->next = glen / 3.f * (0.5f + gr_u01(&g->rng));
+    }
+    float v = 0.f;
+    for (int k = 0; k < NGR; k++) {
+        if (g->age[k] >= g->len[k]) continue;
+        float w = sinf(3.14159265f * g->age[k] / g->len[k]);
+        v += brd_at(b, lim, g->p[k]) * w * w;
+        g->p[k] += ratio; g->age[k] += 1.f;
+    }
+    return v * 0.6f;
 }
 static inline double bench_ratio(const BenchSet *s) { return pow(2.0, (double)s->semi / 12.0); }
 static inline double bench_ratio_wx(const BenchSet *s, float off) { return off == 0.f ? bench_ratio(s) : pow(2.0, (double)(s->semi + off) / 12.0); }
@@ -318,19 +360,24 @@ void engine_process(float *l, float *r, int n)
         }
 
         /* what the tape plays */
-        float ol = 0.f, orr = 0.f;
+        float ol = 0.f, orr = 0.f, dl = 0.f, dr = 0.f;   /* through the rack, and dry */
         if (speed != 0.f) {
             float ts = speed > 1.f ? 1.f : speed < 0.f ? 0.f : speed;   /* loops on the bench just play while the tape winds */
             for (int t = 0; t < NTRK; t++) {
                 float v;
-                if (bench[t].on) { v = bench_read(T[t], CAP, &bench[t], bph[t], xf, NULL); bph[t] = bench_step(bph[t], bench_ratio_wx(&bench[t], wx.semi[t]) * ts, &bench[t]); }
-                else v = rd(t, pos, xf);
+                if (bench[t].on) {
+                    double st = bench_ratio_wx(&bench[t], wx.semi[t]) * ts;
+                    if (bench[t].rev == 2) v = ts > 0.f ? grain_read(T[t], CAP, &bench[t], &gst[t], st) : 0.f;
+                    else v = bench_read(T[t], CAP, &bench[t], bph[t], xf, NULL);
+                    bph[t] = bench_step(bph[t], st, &bench[t]);
+                } else v = rd(t, pos, xf);
                 v = tape_weather(&twx[t], v, wx.drop, wx.wear);
                 if (fabsf(v) > bpk[t]) bpk[t] = fabsf(v);
-                ol += v * gl[t];
-                orr += v * gr[t];
+                if (fxsend[t] || fx_pre) { ol += v * gl[t]; orr += v * gr[t]; }
+                else { dl += v * gl[t]; dr += v * gr[t]; }
             }
             float as = fabsf(speed);
+            if (as > 1.2f) { ol += dl; orr += dr; dl = dr = 0.f; }
             if (as > 1.2f) {   /* winding: the squeal, softer and duller */
                 float g = 1.f / (1.f + 0.35f * (as - 1.f));
                 float k = 0.25f;
@@ -354,6 +401,17 @@ void engine_process(float *l, float *r, int n)
         int mon = monitor == MON_ALWAYS || (monitor == MON_RECORDING && rec_trk >= 0 && rec_tail == 0);
         if (mon) { ol += in; orr += in; }
         if (!fx_pre) fx_tick(rack, &ol, &orr);
+        ol += dl; orr += dr;
+
+        /* a quick listen from the shelf takes over the output, fading in and out */
+        if (pv_g > 0.f || pv_tgt > 0.f) {
+            pv_g += (pv_tgt - pv_g) * 0.002f;
+            if (pv_tgt == 0.f && pv_g < 1e-4f) pv_g = 0.f;
+            float a = 0.f, b = 0.f;
+            if (pv_buf && pv_p < pv_n) { a = pv_buf[2 * pv_p]; b = pv_buf[2 * pv_p + 1]; pv_p++; }
+            ol = ol * (1.f - pv_g) + a * pv_g;
+            orr = orr * (1.f - pv_g) + b * pv_g;
+        }
 
         /* on along the tape */
         double prev = pos;
@@ -380,6 +438,14 @@ void engine_process(float *l, float *r, int n)
         float pk = fmaxf(fabsf(ol), fabsf(orr));
         if (pk > bout) bout = pk;
         l[i] = ol; r[i] = orr;
+        if (or_on) {   /* taping what you hear */
+            if (or_w - __atomic_load_n(&or_r, __ATOMIC_ACQUIRE) < OR_N) {
+                unsigned k = (or_w & (OR_N - 1)) * 2;
+                orbuf[k] = (int16_t)lrintf(fmaxf(-1.f, fminf(1.f, ol)) * 32767.f);
+                orbuf[k + 1] = (int16_t)lrintf(fmaxf(-1.f, fminf(1.f, orr)) * 32767.f);
+                __atomic_store_n(&or_w, or_w + 1, __ATOMIC_RELEASE);
+            }
+        }
     }
 
     float k = expf(-(float)n / (0.3f * (float)RATE));
@@ -643,6 +709,9 @@ void engine_view(EngineView *v)
         }
     }
     v->fx_pre = fx_pre;
+    for (int t = 0; t < NTRK; t++) v->fx_send[t] = fxsend[t];
+    v->outrec = or_on;
+    v->previewing = pv_tgt > 0.f;
     for (int t = 0; t < NTRK; t++) { v->drop[t] = 1.f - twx[t].g; v->wx_semi[t] = wx.semi[t]; v->wx_vol[t] = wx.vol[t]; }
     v->wx_drop = wx.drop; v->wx_wear = wx.wear;
     unlock();
@@ -675,6 +744,7 @@ void engine_new_tape(void)
     gains();
     u_valid = 0; u_trk = -1;
     memset(bench, 0, sizeof(bench));
+    for (int t = 0; t < NTRK; t++) fxsend[t] = 1;
     dirty = 0; meta_dirty = 0;
     unlock();
     for (int t = 0; t < NTRK; t++) {
@@ -715,7 +785,7 @@ int engine_meta_dirty(void)
 void engine_render_begin(void)
 {
     lock();
-    for (int t = 0; t < NTRK; t++) { r_bench[t] = bench[t]; r_bph[t] = 0; }
+    for (int t = 0; t < NTRK; t++) { r_bench[t] = bench[t]; r_bph[t] = 0; memset(&r_gst[t], 0, sizeof(r_gst[t])); r_gst[t].rng = 0x51ED27u * (unsigned)(t + 1); }
     FxParams p = rack_p;
     int pre = fx_pre;
     unlock();
@@ -730,21 +800,26 @@ void engine_render_begin(void)
 void engine_render_mix(float *lr, long from, int n)
 {
     float a[NTRK], b[NTRK];
+    int snd[NTRK];
     const long xf = RATE / 100;
     lock();
-    for (int t = 0; t < NTRK; t++) { a[t] = gl[t]; b[t] = gr[t]; }
+    for (int t = 0; t < NTRK; t++) { a[t] = gl[t]; b[t] = gr[t]; snd[t] = fxsend[t] || fx_pre; }
     unlock();
     for (int i = 0; i < n; i++) {
         long p = from + i;
-        float ol = 0.f, orr = 0.f;
+        float ol = 0.f, orr = 0.f, dl = 0.f, dr = 0.f;
         for (int t = 0; t < NTRK; t++) {
             float v;
-            if (r_bench[t].on) { v = bench_read(T[t], CAP, &r_bench[t], r_bph[t], xf, NULL); r_bph[t] = bench_step(r_bph[t], bench_ratio(&r_bench[t]), &r_bench[t]); }
-            else v = smp(t, p);
+            if (r_bench[t].on) {
+                if (r_bench[t].rev == 2) v = grain_read(T[t], CAP, &r_bench[t], &r_gst[t], bench_ratio(&r_bench[t]));
+                else v = bench_read(T[t], CAP, &r_bench[t], r_bph[t], xf, NULL);
+                r_bph[t] = bench_step(r_bph[t], bench_ratio(&r_bench[t]), &r_bench[t]);
+            } else v = smp(t, p);
             v = tape_weather(&r_twx[t], v, r_drop, r_wear);
-            ol += v * a[t]; orr += v * b[t];
+            if (snd[t]) { ol += v * a[t]; orr += v * b[t]; } else { dl += v * a[t]; dr += v * b[t]; }
         }
         fx_tick(r_rack, &ol, &orr);
+        ol += dl; orr += dr;
         if (ol > 0.9f) ol = 0.9f + 0.1f * tanhf((ol - 0.9f) * 10.f);
         if (ol < -0.9f) ol = -0.9f + 0.1f * tanhf((ol + 0.9f) * 10.f);
         if (orr > 0.9f) orr = 0.9f + 0.1f * tanhf((orr - 0.9f) * 10.f);
@@ -805,8 +880,9 @@ int engine_bench_print(int t)
     const long xf = RATE / 100;
     const double step = bench_ratio(&s);
     double ph = 0;
+    GrainSt g; memset(&g, 0, sizeof(g)); g.rng = 0xC0FFEEu;
     for (long i = a; i < b; i++) {
-        float v = bench_read(UB, len, &s, ph, xf, NULL);
+        float v = s.rev == 2 ? grain_read(UB, len, &s, &g, step) : bench_read(UB, len, &s, ph, xf, NULL);
         ph = bench_step(ph, step, &s);
         if (v > 1.f) v = 1.f;
         if (v < -1.f) v = -1.f;
@@ -845,3 +921,56 @@ void engine_weather(const WeatherNow *w)
 }
 void engine_fx_get(FxParams *p) { lock(); *p = rack_p; unlock(); }
 void engine_set_fx_pre(int pre) { lock(); fx_pre = pre; unlock(); }
+void engine_set_fx_send(int t, int on) { if (t < 0 || t >= NTRK) return; lock(); fxsend[t] = on ? 1 : 0; meta_dirty = 1; unlock(); }
+
+void engine_outrec(int on)
+{
+    lock();
+    if (on && !or_on) __atomic_store_n(&or_r, __atomic_load_n(&or_w, __ATOMIC_ACQUIRE), __ATOMIC_RELEASE);
+    or_on = on;
+    unlock();
+}
+int engine_outrec_take(int16_t *lr, int max)
+{
+    unsigned r = __atomic_load_n(&or_r, __ATOMIC_RELAXED), w = __atomic_load_n(&or_w, __ATOMIC_ACQUIRE);
+    int n = 0;
+    while (r != w && n < max) { unsigned k = (r & (OR_N - 1)) * 2; lr[2 * n] = orbuf[k]; lr[2 * n + 1] = orbuf[k + 1]; r++; n++; }
+    __atomic_store_n(&or_r, r, __ATOMIC_RELEASE);
+    return n;
+}
+
+void engine_preview(const float *lr, long frames)
+{
+    lock();
+    if (lr) { pv_buf = lr; pv_n = frames; pv_p = 0; pv_tgt = 1.f; }
+    else pv_tgt = 0.f;
+    unlock();
+}
+
+int engine_import_begin(int t, long end)
+{
+    if (t < 0 || t >= NTRK) return 0;
+    lock();
+    int ok = !bench[t].on;
+    if (ok && rec_trk >= 0) { end_take(); stop_pending = 0; }
+    pv_g = 0.f; pv_tgt = 0.f;
+    unlock();
+    if (!ok) return 0;
+    if (end > CAP) end = CAP;
+    long hi = end > len ? end : len;
+    u_valid = 1; u_trk = t; u_redo = 0; u_broken = 0;
+    u_alo = 0; u_ahi = hi; u_blo = u_bhi = 0;
+    u_len = len; u_has_mute = 0; u_has_bench = 0;
+    memcpy(UB, T[t], (size_t)hi * sizeof(int16_t));
+    return 1;
+}
+void engine_import_end(int t, long end)
+{
+    if (t < 0 || t >= NTRK) return;
+    if (end > CAP) end = CAP;
+    ov_rebuild(t, 0, end > len ? end : len);
+    lock();
+    if (end > len) len = end;
+    dirty |= 1u << t;
+    unlock();
+}
