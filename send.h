@@ -1,6 +1,10 @@
 /* FERRIC - sends mixdowns and tracks to an iPad, phone or computer on the same Wi-Fi: a small
  * web page that's only there while SETUP > SEND is open (same idea as STITCH's). It can only read the
- * files it was given; it never writes, and nothing goes out to the internet. */
+ * files it was given, and nothing goes out to the internet.
+ *
+ * It never writes anything unless the person turns receiving on (send_receive_set) at the device itself.
+ * Off is the default, and it goes back to off every time the page is stopped. While it is on, the page
+ * gets a Send button: one file at a time is kept in uploads/, and handed to the app to turn into a tape. */
 #ifndef FERRIC_SEND_H
 #define FERRIC_SEND_H
 #include <time.h>
@@ -29,7 +33,25 @@ typedef struct {
     struct { char name[96]; float part; } now[SEND_SHOW];
     int sent;                             /* finished downloads since the page was opened */
     char last[96];
+    /* receiving (off unless asked for) */
+    int recv_on;
+    int recv_going;                       /* a file is coming in right now */
+    char recv_name[96]; float recv_part;
+    int recv_n;                           /* files taken in since the page was opened */
+    char recv_last[96];
 } SendState;
 void send_state(SendState *s);
+
+/* ---- receiving ---- */
+/* Does this look like something the app can use? head: the file's first bytes. If not, why holds a sentence for the page. */
+typedef int (*SendAccept)(const unsigned char *head, int n, char *why, int whyn);
+typedef struct { char path[320]; char name[96]; } SendUpload;   /* name: what it was called, made safe */
+
+void send_receive_set(int on, SendAccept accept);   /* on: the page takes files (accept may be NULL: anything). Off cancels what's coming in. */
+int  send_receive_on(void);
+/* A finished upload waiting for the app: 1 and the details, once per file. The page waits (a while) for send_receive_done. */
+int  send_receive_take(SendUpload *u);
+/* The answer to show on the page for the file just taken. msg is plain text. The app deletes the file itself. */
+void send_receive_done(int ok, const char *msg);
 
 #endif

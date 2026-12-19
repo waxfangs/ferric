@@ -13,6 +13,7 @@
 #include <pthread.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <net/if.h>
@@ -22,6 +23,7 @@
 
 #define CODE_LEN 5
 #define MAX_CONN 16
+#define MAX_UPLOAD (400LL * 1024 * 1024)   /* the biggest file the page will take */
 
 /* ---------- the files on offer ---------- */
 
@@ -65,7 +67,7 @@ void send_list_end(void)
 
 /* ---------- who's connected ---------- */
 
-typedef struct { int fd, used, download; char name[96]; long long sent, total; } Conn;
+typedef struct { int fd, used, download, drain; char name[96]; long long sent, total; } Conn;
 static Conn conn[MAX_CONN];
 static int nconn, seen, nsent;
 static char last_name[96];
@@ -74,6 +76,19 @@ static int lfd = -1, port;
 static pthread_t listener;
 static int listening;
 static char code[CODE_LEN + 1];
+
+/* ---------- receiving (off unless the person turns it on at the Brick) ---------- */
+
+static int recv_on;
+static SendAccept recv_accept;
+static int up_busy;                       /* one file at a time */
+static char up_name[96];
+static long long up_got, up_total;
+static int up_n;
+static char up_last[96];
+static int pend_ready, pend_taken, pend_verdict;    /* a finished upload, the app has it, the answer (1 yes, 2 no) */
+static char pend_msg[200];
+static SendUpload pend;
 
 /* ---------- writing ---------- */
 
@@ -160,6 +175,7 @@ static const char *HEAD =
 "a{background:#ffb02e;color:#0b0b0c;border:1px solid #ffb02e}button{background:none;color:#3fd8c8;border:1px solid #2b7d75}"
 "audio{flex:1 1 100%;width:100%}.no{flex:1 1 100%;margin:0;color:#b6b4ac}"
 "footer{margin-top:34px;color:#b6b4ac;font-size:15px}"
+"input[type=file]{flex:1 1 100%;color:#d6d4cc;font:inherit}progress{flex:1 1 100%;width:100%}"
 "</style><h1>FERRIC</h1><p>Tap Download and it lands in your Downloads. On an iPad that's in the Files app.</p>";
 
 static const char *TAIL =
@@ -186,6 +202,20 @@ static void page(int fd, int head)
     Buf b = { 0 };
     adds(&b, HEAD);
     pthread_mutex_lock(&mu);
+    if (recv_on) {   /* only while the person has turned receiving on at the Brick */
+        adds(&b, "<h2>Send to the Brick</h2><div class=f><p class=no>Choose a WAV or AIFF file. It becomes a new tape on the Brick, with the sound on track 1.</p>"
+                 "<input type=file id=uf accept='.wav,.aif,.aiff,audio/wav,audio/x-wav,audio/aiff,audio/x-aiff'>"
+                 "<button id=ub>Send</button><progress id=upr max=1 value=0 hidden></progress><p class=no id=um></p></div><script>"
+                 "document.getElementById('ub').onclick=function(){var i=document.getElementById('uf'),f=i.files[0],m=document.getElementById('um'),p=document.getElementById('upr'),b=this;"
+                 "if(!f){m.textContent='Choose a file first.';return}var x=new XMLHttpRequest();x.open('POST','/");
+        adds(&b, code);
+        adds(&b, "/u');x.setRequestHeader('X-Ferric-Upload','1');x.setRequestHeader('X-Ferric-Name',encodeURIComponent(f.name));"
+                 "x.setRequestHeader('Content-Type','application/octet-stream');"
+                 "x.upload.onprogress=function(e){if(e.lengthComputable){p.hidden=false;p.value=e.loaded/e.total}};"
+                 "x.onload=function(){p.hidden=true;b.disabled=false;m.textContent=x.responseText||('Error '+x.status)};"
+                 "x.onerror=function(){p.hidden=true;b.disabled=false;m.textContent=\"It didn't get through. Is the Brick's SEND screen still open, and receiving on?\"};"
+                 "b.disabled=true;m.textContent='Sending '+f.name+'...';x.send(f)}</script>");
+    }
     for (int k = 0; k < SEND_KINDS; k++) {
         int n = 0;
         for (int i = 0; i < files.n; i++) n += files.f[i].kind == k;
@@ -346,6 +376,171 @@ static void file(Conn *c, const char *req, const char *path, const char *name, i
     close(in);
 }
 
+/* ---------- a file coming in ---------- */
+
+/* what the page called it, made safe to keep: plain letters, digits, space . - _ (and nothing that climbs out of uploads/) */
+static void safe_name(const char *raw, char *out, int n)
+{
+    char dec[300];
+    int k = 0;
+    for (int i = 0; raw[i] && k < (int)sizeof(dec) - 1; i++) {
+        if (raw[i] == '%' && isxdigit((unsigned char)raw[i + 1]) && isxdigit((unsigned char)raw[i + 2])) {
+            char h[3] = { raw[i + 1], raw[i + 2], 0 };
+            dec[k++] = (char)strtol(h, NULL, 16);
+            i += 2;
+        } else dec[k++] = raw[i];
+    }
+    dec[k] = 0;
+    int o = 0, last_dash = 0;
+    for (int i = 0; dec[i] && o < n - 1 && o < 60; i++) {
+        unsigned char c = (unsigned char)dec[i];
+        if (c >= 0x80) continue;                                          /* accents and the like: left out */
+        int ok = isalnum(c) || c == ' ' || c == '.' || c == '-' || c == '_';
+        if (!ok) { if (o && !last_dash) out[o++] = '-'; last_dash = 1; continue; }
+        if ((c == '.' || c == ' ') && o == 0) continue;                  /* no hidden files, no leading space */
+        out[o++] = (char)c; last_dash = c == '-';
+    }
+    while (o > 0 && (out[o - 1] == ' ' || out[o - 1] == '.' || out[o - 1] == '-')) o--;
+    out[o] = 0;
+    if (!o) snprintf(out, (size_t)n, "upload");
+}
+
+static int write_all(int fd, const char *p, size_t n)
+{
+    while (n) {
+        ssize_t w = write(fd, p, n);
+        if (w < 0 && errno == EINTR) continue;
+        if (w <= 0) return 0;
+        p += w; n -= (size_t)w;
+    }
+    return 1;
+}
+
+static int receiving_now(void) { pthread_mutex_lock(&mu); int r = recv_on; pthread_mutex_unlock(&mu); return r; }
+
+/* POST /code/u : the file is the body. hdr: the request's headers; body: what came with them already. */
+static void upload(Conn *c, const char *hdr, const char *body, size_t have)
+{
+    char v[300];
+    header(hdr, "Content-Length", v, sizeof(v));
+    char *e;
+    errno = 0;
+    long long len = v[0] ? strtoll(v, &e, 10) : 0;
+    if (!v[0] || *e || errno || len <= 0) { plain(c->fd, "411 Length Required", "The file's size wasn't given."); c->drain = 1; return; }
+    if (len > MAX_UPLOAD) { plain(c->fd, "413 Too Large", "That file is too big for the Brick to take (400 MB at most)."); c->drain = 1; return; }
+    header(hdr, "X-Ferric-Upload", v, sizeof(v));
+    if (strcmp(v, "1")) { plain(c->fd, "400 Bad Request", "Use the Send button on the FERRIC page."); c->drain = 1; return; }
+    char raw[300], name[96];
+    header(hdr, "X-Ferric-Name", raw, sizeof(raw));
+    safe_name(raw, name, sizeof(name));
+
+    pthread_mutex_lock(&mu);
+    int on = recv_on, busy = up_busy;
+    SendAccept accept = recv_accept;
+    if (on && !busy) { up_busy = 1; up_got = 0; up_total = len; snprintf(up_name, sizeof(up_name), "%s", name); }
+    pthread_mutex_unlock(&mu);
+    if (!on) { plain(c->fd, "403 Not Receiving", "The Brick isn't receiving right now. On the Brick's SEND screen, press X to turn it on."); c->drain = 1; return; }
+    if (busy) { plain(c->fd, "409 Busy", "The Brick is still taking in another file. Try again in a moment."); c->drain = 1; return; }
+
+    int fd = -1;
+    char part[64] = "uploads/.in-upload.part", final[320] = "";
+    char *buf = NULL;
+    struct statvfs fs;
+    char why[200] = "";
+    unsigned char first[16];
+    size_t nfirst = 0;
+    long long got = 0;
+    const char *bad = NULL, *badtext = NULL;       /* status and text of a refusal */
+
+    if (statvfs(".", &fs) == 0 && (long long)fs.f_bavail * (long long)fs.f_frsize < len + 64LL * 1024 * 1024) {
+        bad = "507 Card Full"; badtext = "There isn't room on the Brick's card for that file."; c->drain = 1;
+        goto out;
+    }
+    header(hdr, "Expect", v, sizeof(v));
+    if (!strncasecmp(v, "100-continue", 12)) put(c->fd, "HTTP/1.1 100 Continue\r\n\r\n", 25);
+
+    /* the first bytes say what it is */
+    for (size_t i = 0; i < have && nfirst < sizeof(first); i++) first[nfirst++] = (unsigned char)body[i];
+    while (nfirst < 12 && (long long)nfirst < len) {
+        ssize_t r = recv(c->fd, first + nfirst, 12 - nfirst, 0);
+        if (r < 0 && errno == EINTR) continue;
+        if (r <= 0 || quit) goto out;
+        nfirst += (size_t)r;
+        have = 0;
+    }
+    if (nfirst < 12) { bad = "415 Unsupported"; badtext = "That file is too small to be a sound."; c->drain = 1; goto out; }
+    if (accept && !accept(first, (int)nfirst, why, sizeof(why))) {
+        bad = "415 Unsupported"; badtext = why[0] ? why : "FERRIC can't use that file."; c->drain = 1; goto out;
+    }
+
+    mkdir("uploads", 0755);
+    fd = open(part, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    buf = malloc(128 * 1024);
+    if (fd < 0 || !buf) { bad = "500 Error"; badtext = "The Brick couldn't make room for the file."; c->drain = 1; goto out; }
+    /* what's already in hand: the bytes that came with the headers (first[] holds the start of them, or the start read above) */
+    if (have > 0) {
+        size_t n = have < (size_t)len ? have : (size_t)len;
+        if (!write_all(fd, body, n)) { bad = "507 Card Full"; badtext = "The Brick couldn't write the file to its card."; goto out; }
+        got = (long long)n;
+    } else {
+        if (!write_all(fd, (const char *)first, nfirst)) { bad = "507 Card Full"; badtext = "The Brick couldn't write the file to its card."; goto out; }
+        got = (long long)nfirst;
+    }
+    while (got < len) {
+        if (quit || !receiving_now()) { bad = "403 Not Receiving"; badtext = "Receiving was turned off on the Brick."; goto out; }
+        size_t want = (size_t)(len - got < 128 * 1024 ? len - got : 128 * 1024);
+        ssize_t r = recv(c->fd, buf, want, 0);
+        if (r < 0 && errno == EINTR) continue;
+        if (r <= 0) { bad = "408 Stopped"; badtext = "The upload stopped part way."; goto out; }
+        if (!write_all(fd, buf, (size_t)r)) { bad = "507 Card Full"; badtext = "The Brick couldn't write the file to its card."; goto out; }
+        got += r;
+        pthread_mutex_lock(&mu);
+        up_got = got;
+        pthread_mutex_unlock(&mu);
+    }
+    if (close(fd) != 0) { fd = -1; bad = "507 Card Full"; badtext = "The Brick couldn't write the file to its card."; goto out; }
+    fd = -1;
+
+    /* whole: hand it to the app and wait for its answer */
+    snprintf(final, sizeof(final), "uploads/%s", name);
+    remove(final);
+    if (rename(part, final) != 0) { bad = "500 Error"; badtext = "The Brick couldn't keep the file."; goto out; }
+    nlog("send: received %s, %lld bytes", name, got);
+    pthread_mutex_lock(&mu);
+    snprintf(pend.path, sizeof(pend.path), "%s", final);
+    snprintf(pend.name, sizeof(pend.name), "%s", name);
+    pend_taken = 0; pend_verdict = 0; pend_msg[0] = 0; pend_ready = 1;
+    pthread_mutex_unlock(&mu);
+    int verdict = 0, taken = 0;
+    char msg[200] = "";
+    for (int i = 0; i < 3600 && !quit; i++) {            /* up to three minutes */
+        pthread_mutex_lock(&mu);
+        verdict = pend_verdict; taken = pend_taken;
+        if (verdict) snprintf(msg, sizeof(msg), "%s", pend_msg);
+        pthread_mutex_unlock(&mu);
+        if (verdict) break;
+        usleep(50000);
+    }
+    pthread_mutex_lock(&mu);
+    pend_ready = 0;
+    pthread_mutex_unlock(&mu);
+    if (!verdict && !taken) remove(final);               /* nobody picked it up */
+    if (verdict == 1) plain(c->fd, "200 OK", msg[0] ? msg : "Received.");
+    else if (verdict == 2) plain(c->fd, "422 Not Used", msg[0] ? msg : "The Brick couldn't use that file.");
+    else if (taken && !quit) plain(c->fd, "202 Accepted", "Received. The Brick is still working on it: look at its screen.");
+    goto done;
+
+out:
+    if (fd >= 0) close(fd);
+    remove(part);
+    if (bad) plain(c->fd, bad, badtext);
+done:
+    free(buf);
+    pthread_mutex_lock(&mu);
+    up_busy = 0;
+    pthread_mutex_unlock(&mu);
+}
+
 /* ---------- a request ---------- */
 
 static void answer(Conn *c)
@@ -364,7 +559,9 @@ static void answer(Conn *c)
     char method[8], url[1600];
     if (sscanf(req, "%7s %1599s", method, url) != 2) { plain(c->fd, "400 Bad Request", "?"); return; }
     int head = !strcmp(method, "HEAD");
-    if (!head && strcmp(method, "GET")) { plain(c->fd, "405 Method Not Allowed", "This page only sends files."); return; }
+    int post = !strcmp(method, "POST");
+    if (post && !receiving_now()) post = 0;     /* send-only unless the person turned receiving on at the Brick */
+    if (!head && !post && strcmp(method, "GET")) { plain(c->fd, "405 Method Not Allowed", "This page only sends files."); return; }
     char *q = strchr(url, '?');
     if (q) *q = 0;
     if (url[0] != '/' || strncmp(url + 1, code, CODE_LEN) || (url[1 + CODE_LEN] && url[1 + CODE_LEN] != '/')) {
@@ -375,6 +572,18 @@ static void answer(Conn *c)
         return;
     }
     const char *p = url + 1 + CODE_LEN;
+    if (post) {
+        if (strcmp(p, "/u")) { plain(c->fd, "405 Method Not Allowed", "This page only sends files."); return; }
+        char *he = strstr(req, "\r\n\r\n");
+        size_t hl = (size_t)(he - req) + 2;                 /* the headers, up to and including the last line's end */
+        char *hdr = malloc(hl + 1);
+        if (!hdr) { plain(c->fd, "500 Error", "The Brick ran out of memory."); return; }
+        memcpy(hdr, req, hl); hdr[hl] = 0;
+        size_t used = (size_t)(he + 4 - req);
+        upload(c, hdr, req + used, n > used ? n - used : 0);
+        free(hdr);
+        return;
+    }
     if (!p[0] || !strcmp(p, "/")) {
         pthread_mutex_lock(&mu); seen = 1; pthread_mutex_unlock(&mu);
         page(c->fd, head);
@@ -403,8 +612,9 @@ static void *conn_run(void *arg)
         shutdown(c->fd, SHUT_WR);
         struct timeval tv = { 5, 0 };
         setsockopt(c->fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-        char t[512];
-        for (int i = 0; i < 64 && recv(c->fd, t, sizeof(t), 0) > 0; i++) { }
+        char t[4096];
+        long long left = c->drain ? 64LL * 1024 * 1024 : 32768;   /* a refused upload: let the rest go by, so the answer isn't lost */
+        for (ssize_t r; left > 0 && !quit && (r = recv(c->fd, t, sizeof(t), 0)) > 0; ) left -= r;
     }
     pthread_mutex_lock(&mu);
     close(c->fd);
@@ -444,6 +654,41 @@ static void *listen_run(void *arg)
     return NULL;
 }
 
+/* ---------- receiving: the app's side ---------- */
+
+void send_receive_set(int on, SendAccept accept)
+{
+    pthread_mutex_lock(&mu);
+    recv_on = on ? 1 : 0;
+    recv_accept = on ? accept : NULL;
+    pthread_mutex_unlock(&mu);
+    if (on) {
+        mkdir("uploads", 0755);
+        remove("uploads/.in-upload.part");
+    }
+    nlog("send: receiving %s", on ? "ON" : "off");
+}
+
+int send_receive_on(void) { return receiving_now(); }
+
+int send_receive_take(SendUpload *u)
+{
+    int r = 0;
+    pthread_mutex_lock(&mu);
+    if (pend_ready && !pend_taken && !pend_verdict) { *u = pend; pend_taken = 1; r = 1; }
+    pthread_mutex_unlock(&mu);
+    return r;
+}
+
+void send_receive_done(int ok, const char *msg)
+{
+    pthread_mutex_lock(&mu);
+    snprintf(pend_msg, sizeof(pend_msg), "%s", msg ? msg : "");
+    pend_verdict = ok ? 1 : 2;
+    if (ok) { up_n++; snprintf(up_last, sizeof(up_last), "%s", pend.name); }
+    pthread_mutex_unlock(&mu);
+}
+
 /* ---------- on and off ---------- */
 
 static void make_code(void)
@@ -478,6 +723,9 @@ int send_start(char *err, int errn)
     }
     quit = 0;
     seen = nsent = 0; last_name[0] = 0;
+    pthread_mutex_lock(&mu);
+    recv_on = 0; recv_accept = NULL; up_busy = 0; up_n = 0; up_last[0] = 0; pend_ready = pend_taken = pend_verdict = 0;
+    pthread_mutex_unlock(&mu);
     if (ok) ok = pthread_create(&listener, NULL, listen_run, NULL) == 0;
     if (!ok) { snprintf(err, errn, "Couldn't start sending"); nlog("send: %s", strerror(errno)); close(lfd); lfd = -1; return 0; }
     listening = 1;
@@ -501,6 +749,9 @@ void send_stop(void)
         usleep(10000);
     }
     listening = 0;
+    pthread_mutex_lock(&mu);
+    recv_on = 0; recv_accept = NULL;
+    pthread_mutex_unlock(&mu);
     nlog("send: off, %d sent", nsent);
 }
 
@@ -534,6 +785,10 @@ void send_state(SendState *s)
     memset(s, 0, sizeof(*s));
     pthread_mutex_lock(&mu);
     s->seen = seen; s->sent = nsent;
+    s->recv_on = recv_on; s->recv_going = up_busy; s->recv_n = up_n;
+    snprintf(s->recv_name, sizeof(s->recv_name), "%s", up_name);
+    s->recv_part = up_total > 0 ? (float)((double)up_got / (double)up_total) : 0.f;
+    snprintf(s->recv_last, sizeof(s->recv_last), "%s", up_last);
     snprintf(s->last, sizeof(s->last), "%s", last_name);
     for (int i = 0; i < MAX_CONN; i++) {
         if (!conn[i].used || !conn[i].download) continue;

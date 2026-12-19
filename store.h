@@ -62,9 +62,9 @@ int  store_copy(const TapeInfo *src, TapeInfo *made);   /* a new tape with the s
 int  store_unerase(void);                    /* the last tape taken off the shelf, back on it: its id, 0 if none */
 long store_preview(const TapeInfo *t, float *lr, long max);   /* a stereo mix from its loop (or start), for a quick listen */
 
-/* bringing a sound in: a 16-bit WAV, any rate, mono or stereo, onto a track from 'at'.
- * Frames laid down, 0 if it couldn't be read, -1 if it isn't 16-bit, -2 if the track is on the bench. */
+/* bringing a sound in: a WAV or AIFF (8 to 32-bit or float, any rate, mono or stereo), onto a track from 'at'.
+ * Frames laid down, 0 if it couldn't be read, -1 if it's a kind of sound it can't read, -2 if the track is on the bench. */
 long store_import(const char *path, int trk, long at);
-int  store_list_wavs(char names[][64], int max);   /* bring-in/ and mixdowns/, as "folder/file.wav" */
+int  store_list_wavs(char names[][64], int max);   /* bring-in/ and mixdowns/, as "folder/file.wav" (or .aif, .aiff) */
 
 #endif

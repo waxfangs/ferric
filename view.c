@@ -1093,7 +1093,7 @@ static void send_screen(const UiState *u)
         dr_text(qx, qy + 56, "THEN COME BACK HERE. THE CODE APPEARS AS SOON AS", 1, DIM, 1.f);
         dr_text(qx, qy + 68, "THERE IS A CONNECTION.", 1, DIM, 1.f);
     }
-    int y = 262;
+    int y = 238;
     char b[160];
     snprintf(b, sizeof(b), "%d FILE%s ON OFFER: MIXDOWNS, TAPED OUTPUT AND EACH TAPE'S TRACKS", u->send_files, u->send_files == 1 ? "" : "S");
     dr_text(22, y, b, 1, DIM, 1.f);
@@ -1107,9 +1107,29 @@ static void send_screen(const UiState *u)
         dr_text(22, y + 16, b, 1, INK, 1.f);
     } else if (u->send_seen) dr_text(22, y + 16, "SOMEONE HAS OPENED THE PAGE", 1, INK, 1.f);
     else if (have) dr_text(22, y + 16, "WAITING FOR YOUR IPAD OR PHONE...", 1, DIM, 0.6f + 0.4f * sinf((float)u->t * 3.f));
-    dr_text(22, y + 52, "ONLY ON YOUR OWN WI-FI, ONLY WHILE THIS SCREEN IS OPEN.", 1, FAINT, 1.f);
-    dr_text(22, y + 64, "NOTHING GOES OUT TO THE INTERNET, AND THE FILES CAN'T BE CHANGED FROM THE PAGE.", 1, FAINT, 1.f);
-    hints("B CLOSE   Y LOOK AGAIN");
+    int py = y + 44;
+    if (have && u->send_recv_on) {   /* receiving: a red-edged panel so it is never on by accident */
+        dr_round(14, py, SCR_W - 28, 62, 4, PANEL, 1.f);
+        dr_round_line(14, py, SCR_W - 28, 62, 4, RED, .8f);
+        dr_disc(26, py + 11, 3.f, RED, .6f + .4f * sinf((float)u->t * 4.f));
+        dr_text(36, py + 8, "RECEIVING IS ON: THE PAGE HAS AN UPLOAD BUTTON", 1, RED, 1.f);
+        if (u->send_recv_going) {
+            snprintf(b, sizeof(b), "RECEIVING %.40s", u->send_recv_name);
+            dr_text(24, py + 24, b, 1, INK, 1.f);
+            dr_round(24, py + 38, SCR_W - 48, 8, 3, DEEP, 1.f);
+            dr_round(24, py + 38, (int)((SCR_W - 48) * (u->send_recv_part < 0.f ? 0.f : u->send_recv_part > 1.f ? 1.f : u->send_recv_part)) + 3, 8, 3, ACC, 1.f);
+        } else if (u->send_recv_msg && u->send_recv_msg[0]) {
+            dr_text(24, py + 24, u->send_recv_msg, 1, u->send_recv_bad ? RED : INK, 1.f);
+            dr_text(24, py + 38, "B CLOSES THIS: A NEW TAPE IS ON THE SHELF AND IN THE DECK", 1, DIM, 1.f);
+        } else dr_text(24, py + 24, "SEND A WAV OR AIFF: IT BECOMES A NEW TAPE, SOUND ON TRACK 1", 1, INK, 1.f);
+        dr_text(24, py + 50, "ANYONE ON THIS WI-FI WITH THE CODE CAN SEND. X TURNS IT OFF.", 1, DIM, 1.f);
+    } else {
+        dr_text(22, py, "ONLY ON YOUR OWN WI-FI, ONLY WHILE THIS SCREEN IS OPEN.", 1, FAINT, 1.f);
+        dr_text(22, py + 12, "NOTHING GOES OUT TO THE INTERNET. THE PAGE ONLY SENDS FILES,", 1, FAINT, 1.f);
+        dr_text(22, py + 24, "UNLESS YOU PRESS X TO LET IT SEND A WAV OR AIFF TO THE BRICK.", 1, FAINT, 1.f);
+    }
+    if (have) hints(u->send_recv_on ? "B CLOSE   X STOP RECEIVING   Y LOOK AGAIN" : "B CLOSE   X RECEIVE   Y LOOK AGAIN");
+    else hints("B CLOSE   Y LOOK AGAIN");
 }
 
 /* ---------- SETUP ---------- */
@@ -1196,13 +1216,21 @@ static const GLine G_SHELF[] = {
     { "START", "TAKE IT OFF THE SHELF (TO THE ERASED FOLDER)" },
     { "L1/R1", "A PAGE AT A TIME" }, { NULL, NULL } };
 
+static const GLine G_QUICK[] = {
+    { "A", "RECORD ON THE NEXT EMPTY TRACK. A AGAIN: END THE TAKE" },
+    { "B", "PLAY / STOP" }, { "X", "UNDO THE LAST TAKE (AGAIN TO REDO)" },
+    { "Y", "A NEW QUICK TAPE (WHEN THIS ONE HAS SOMETHING ON IT)" },
+    { "L1/R1", "TAP TO JUMP, HOLD TO WIND" },
+    { "SELECT+START", "BACK TO FULL FERRIC, ON THE TAPE YOU LEFT" },
+    { "", "EVERYTHING SAVES ITSELF ON A TAPE CALLED QUICK" }, { NULL, NULL } };
+
 static void guide(const UiState *u)
 {
-    static const char *TITLE[GUIDE_PAGES] = { "THE DECK", "THE BENCH", "THE FX RACK", "THE WEATHER", "THE MIXER", "THE SHELF" };
+    static const char *TITLE[GUIDE_PAGES] = { "THE DECK", "THE BENCH", "THE FX RACK", "THE WEATHER", "THE MIXER", "THE SHELF", "QUICK MODE" };
     backdrop();
-    int pg = u->guide_page % GUIDE_PAGES;
+    int pg = u->quick ? GUIDE_PAGES - 1 : u->guide_page % GUIDE_PAGES;
     dr_text_c(SCR_W / 2, 22, u->first_time && pg == 0 ? "WELCOME TO FERRIC" : TITLE[pg], 2, ACC, 1.f);
-    for (int i = 0; i < GUIDE_PAGES; i++)   /* which page: little lamps */
+    for (int i = 0; i < GUIDE_PAGES && !u->quick; i++)   /* which page: little lamps */
         dr_disc(SCR_W / 2 - (GUIDE_PAGES - 1) * 6 + i * 12.f, 44.f, 2.5f, i == pg ? ACC : FAINT, 1.f);
     int y = 60;
     if (pg == 0) {
@@ -1221,7 +1249,7 @@ static void guide(const UiState *u)
             { "SELECT", "TAPE TOOLS: MUTE, ZERO, COPY, CUT, PASTE, CLEAR" },
             { "L2/R2", "BENCH, FX, WEATHER, MIXER, SHELF, SETUP" },
             { "MENU", "BACK TO THE DECK. ON THE DECK: THIS GUIDE" },
-            { "SETUP", "INPUTS, CLICK + TEMPO, STOP AFTER SILENCE, LOOK" },
+            { "SEL+START", "QUICK MODE: A RECORDS, B PLAYS, X UNDOES" },
         };
         for (size_t i = 0; i < sizeof(L) / sizeof(L[0]); i++) {
             const char *txt = L[i][1];
@@ -1229,6 +1257,10 @@ static void guide(const UiState *u)
             if (L[i][0][0]) { dr_text_r(132, y, L[i][0], 1, INK, 1.f); dr_text(146, y, txt, 1, DIM, 1.f); }
             y += i < 2 ? 15 : 16;
         }
+    } else if (pg == 6) {
+        y = 74;
+        for (int i = 0; G_QUICK[i].k; i++) { dr_text_r(132, y, G_QUICK[i].k, 1, INK, 1.f); dr_text(146, y, G_QUICK[i].v, 1, DIM, 1.f); y += 20; }
+        dr_text_c(SCR_W / 2, y + 14, "IT'S THE SAME TAPE FORMAT: THE QUICK TAPES ARE ON THE SHELF IN FULL FERRIC.", 1, DIM, 1.f);
     } else {
         const GLine *G = pg == 1 ? G_BENCH : pg == 2 ? G_FX : pg == 3 ? G_WX : pg == 4 ? G_MIX : G_SHELF;
         y = 74;
@@ -1236,7 +1268,7 @@ static void guide(const UiState *u)
         dr_text_c(SCR_W / 2, y + 14, "EVERY SCREEN ALSO HAS:  B PLAY/STOP   L2/R2 SCREENS   MENU THE DECK", 1, DIM, 1.f);
     }
     dr_text_c(SCR_W / 2, SCR_H - 42, "TAPES SAVE THEMSELVES. ERASED TAPES GO TO THE ERASED FOLDER.", 1, DIM, .8f);
-    dr_text_c(SCR_W / 2, SCR_H - 26, "LEFT/RIGHT: THE OTHER SCREENS    ANY OTHER BUTTON: CLOSE", 1, ACC, 0.6f + 0.4f * sinf((float)u->t * 3.f));
+    dr_text_c(SCR_W / 2, SCR_H - 26, u->quick ? "ANY BUTTON: CLOSE" : "LEFT/RIGHT: THE OTHER SCREENS    ANY OTHER BUTTON: CLOSE", 1, ACC, 0.6f + 0.4f * sinf((float)u->t * 3.f));
 }
 
 static void backdrop(void)
@@ -1267,12 +1299,89 @@ static void backdrop_end(void)
     }
 }
 
+
+/* ---------- QUICK: four lanes, one counter, three buttons ---------- */
+
+static void quick(const UiState *u)
+{
+    const EngineView *e = &u->ev;
+    double rate = e->rate;
+    int rec = e->rec_track >= 0;
+    dr_blend(0, 0, SCR_W, 22, PANEL, 1.f);
+    dr_hline(0, SCR_W - 1, 22, DEEP, 1.f);
+    int bw = dr_text_w("QUICK", 1) + 12;
+    dr_round(8, 4, bw, 14, 3, ACC, 1.f);
+    dr_text(14, 8, "QUICK", 1, BG, 1.f);
+    char b[64];
+    snprintf(b, sizeof(b), "%.28s", u->tape ? u->tape->name : "");
+    dr_text(8 + bw + 8, 8, b, 1, INK, 1.f);
+    int rx = SCR_W - 8;
+    if (u->battery >= 0) {
+        snprintf(b, sizeof(b), "%s%d%%", u->charging ? "+" : "", u->battery);
+        rx -= dr_text_w(b, 1); dr_text(rx, 8, b, 1, u->battery < 15 ? RED : DIM, 1.f); rx -= 12;
+    }
+    const char *io = u->in_ok ? "IN OK" : "NO INPUT";
+    rx -= dr_text_w(io, 1); dr_text(rx, 8, io, 1, u->in_ok ? DIM : RED, 1.f); rx -= 12;
+    if (u->out_label) { rx -= dr_text_w(u->out_label, 1); dr_text(rx, 8, u->out_label, 1, DIM, 1.f); }
+
+    /* the counter, big, and what the tape is doing */
+    fmt_time(e->pos / rate, b, sizeof(b), 1);
+    int cw = counter(16, 40, b);
+    if (GLOW) dr_bloom(4, 28, cw + 24, 52, 4, GLOWC, THEME == 2 ? .7f : 1.1f);
+    const char *st = "STOPPED"; Col sc = DIM;
+    char sb[40];
+    if (rec) { snprintf(sb, sizeof(sb), "RECORDING TRACK %d", e->rec_track + 1); st = sb; sc = RED; }
+    else if (e->shuttle < 0) st = "<< REWIND";
+    else if (e->shuttle > 0) st = "WIND >>";
+    else if (e->playing) { st = "PLAYING"; sc = INK; }
+    if (rec) dr_disc(cw + 40, 61, 5, RED, .6f + .4f * sinf((float)u->t * 6.f));
+    dr_text(cw + (rec ? 52 : 34), 58, st, 2, sc, 1.f);
+    {   /* the input meter */
+        int mx = SCR_W - 170;
+        vu(mx, 34, 158, 34, e->in_peak, "IN");
+    }
+    fmt_time((double)e->len / rate, b, sizeof(b), 0);
+    char tl[40]; snprintf(tl, sizeof(tl), "TAPE %s", b);
+    dr_text_r(SCR_W - 12, 80, tl, 1, DIM, 1.f);
+
+    /* the four lanes */
+    int ly = 104, lh = 58, lx = 64, lw = SCR_W - lx - 10;
+    double view_len = (double)e->len * 1.08;
+    if (view_len < e->pos * 1.05) view_len = e->pos * 1.05;
+    if (view_len < rate * 12) view_len = rate * 12;
+    for (int t = 0; t < NTRK; t++) {
+        int y = ly + t * lh;
+        int next = t == u->quick_next && !rec;
+        int mine = e->rec_track == t;
+        if (next || mine) {
+            dr_round(4, y + 1, SCR_W - 8, lh - 2, 4, PANEL, 1.f);
+            dr_round_line(4, y + 1, SCR_W - 8, lh - 2, 4, mine ? RED : col_scale(TRK[t], .7f), 1.f);
+        }
+        char n[4]; snprintf(n, sizeof(n), "%d", t + 1);
+        dr_text(14, y + 10, n, 4, TRK[t], 1.f);
+        if (mine) dr_disc(48, y + 14, 5, RED, .6f + .4f * sinf((float)u->t * 6.f));
+        dr_blend(lx, y + lh / 2, lw, 1, FAINT, 1.f);
+        lane_wave(t, lx, y + 4, lw, lh - 8, view_len, TRK[t], .9f);
+        if (next) dr_text_r(lx + lw - 6, y + 6, "A RECORDS HERE", 1, TRK[t], .8f + .2f * sinf((float)u->t * 3.f));
+    }
+    int px = lx + (int)(e->pos / view_len * lw);
+    dr_vline(px, ly - 4, ly + 4 * lh + 1, rec ? RED : INK, 1.f);
+    dr_tri((float)px - 4, (float)ly - 8, (float)px + 4, (float)ly - 8, (float)px, (float)ly - 2, rec ? RED : INK, 1.f);
+    if (u->quick_next < 0 && !rec) dr_text_c(SCR_W / 2, 92, "ALL FOUR TRACKS ARE USED: Y FOR A NEW QUICK TAPE", 1, ACC, 1.f);
+
+    if (u->guide_open) { guide(u); return; }
+    toast(u);
+    if (rec) hints("A END TAKE   B STOP   X UNDO");
+    else hints("A REC   B PLAY   X UNDO   Y NEW TAPE   SELECT+START FULL FERRIC");
+}
+
 void view_draw(uint32_t *fb, const UiState *u)
 {
     vu_now = u->t;
     colours();
     dr_target(fb);
     backdrop();
+    if (u->quick && !u->send_open) { quick(u); backdrop_end(); return; }
     switch (u->tab) {
     case TAB_DECK: deck(u); break;
     case TAB_BENCH: bench(u); break;
@@ -1283,7 +1392,7 @@ void view_draw(uint32_t *fb, const UiState *u)
     case TAB_SETUP: setup(u); break;
     }
     top_bar(u);
-    if (u->send_open) send_screen(u);
+    if (u->send_open) { send_screen(u); toast(u); }
     else if (u->guide_open) guide(u);
     else toast(u);
     backdrop_end();

@@ -10,6 +10,7 @@
 #include <sys/stat.h>
 #include <strings.h>
 #include "store.h"
+#include "decode.h"
 #include "log.h"
 
 static const char *ADJ[] = {
@@ -520,32 +521,24 @@ long store_preview(const TapeInfo *t, float *lr, long max)
     return n;
 }
 
-/* one source frame, its channels mixed to mono */
-static float mono_at(const int16_t *buf, long j, int ch)
-{
-    float a = 0.f;
-    for (int c = 0; c < ch; c++) a += buf[(size_t)j * (size_t)ch + (size_t)c];
-    return a / (float)ch;
-}
-
 long store_import(const char *path, int trk, long at)
 {
     store_wait();
-    int ch, bits, rate;
-    long frames;
-    FILE *f = wav_open(path, &ch, &bits, &rate, &frames);
-    if (!f) return 0;
-    if (bits != 16) { fclose(f); return -1; }
+    int err;
+    Dec *dec = dec_open(path, &err);
+    if (!dec) return err == DEC_UNSUPPORTED ? -1 : 0;
+    long frames = dec_frames(dec);
+    int rate = dec_rate(dec);
     EngineView v;
     engine_view(&v);
     if (at < 0) at = 0;
     double step = (double)rate / (double)v.rate;   /* source frames per tape sample */
     long end = at + (long)((double)frames / step);
     if (end > v.cap) end = v.cap;
-    if (end <= at) { fclose(f); return 0; }
-    if (!engine_import_begin(trk, end)) { fclose(f); return -2; }
+    if (end <= at) { dec_close(dec); return 0; }
+    if (!engine_import_begin(trk, end)) { dec_close(dec); return -2; }
     int16_t *dst = engine_track(trk);
-    static int16_t buf[1 << 16];
+    static float buf[1 << 15];
     long have = 0, base = 0;   /* buf holds source frames base .. base+have-1 */
     float prev = 0.f;          /* the frame just before buf */
     long w = at;
@@ -554,21 +547,20 @@ long store_import(const char *path, int trk, long at)
     while (w < end) {
         long i0 = (long)sp;
         while (!eof && i0 + 1 >= base + have) {
-            if (have > 0) prev = mono_at(buf, have - 1, ch);
+            if (have > 0) prev = buf[have - 1];
             base += have;
-            size_t r = fread(buf, 2 * (size_t)ch, (size_t)((1 << 16) / ch), f);
-            have = (long)r;
-            if (!r) eof = 1;
+            have = dec_read(dec, buf, (long)(sizeof(buf) / sizeof(buf[0])));
+            if (!have) eof = 1;
         }
         long j = i0 - base;
         if (j >= have) break;
-        float a = j < 0 ? prev : mono_at(buf, j, ch);
-        float b = j + 1 < have ? mono_at(buf, j + 1, ch) : a;
+        float a = j < 0 ? prev : buf[j];
+        float b = j + 1 < have ? buf[j + 1] : a;
         float s = a + (b - a) * (float)(sp - (double)i0);
         dst[w++] = (int16_t)lrintf(s > 32767.f ? 32767.f : s < -32767.f ? -32767.f : s);
         sp += step;
     }
-    fclose(f);
+    dec_close(dec);
     engine_import_end(trk, w);
     return w - at;
 }
@@ -585,7 +577,7 @@ int store_list_wavs(char names[][64], int max)
         int first = n;
         while ((e = readdir(d)) && n < max) {
             size_t l = strlen(e->d_name);
-            if (l < 5 || l > 50 || e->d_name[0] == '.' || strcasecmp(e->d_name + l - 4, ".wav")) continue;
+            if (l < 5 || l > 50 || e->d_name[0] == '.' || !(!strcasecmp(e->d_name + l - 4, ".wav") || !strcasecmp(e->d_name + l - 4, ".aif") || (l > 5 && !strcasecmp(e->d_name + l - 5, ".aiff")))) continue;
             snprintf(names[n++], 64, "%s/%s", dirs[k], e->d_name);
         }
         closedir(d);

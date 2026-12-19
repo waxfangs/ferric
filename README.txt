@@ -129,7 +129,8 @@ CLICK         a click in your headphones, never recorded: OFF, WHILE ARMED (it
               counts you in and keeps time through the take) or ALWAYS (whenever
               the tape plays). A lamp on the DECK flashes with it, red on the one.
 TEMPO         the click's speed, 40-240 BPM.
-BRING IN A WAV  16-bit WAVs from bring-in/ (and your mixdowns and taped output):
+BRING IN A WAV  WAV (8/16/24/32-bit or float) and AIFF files from bring-in/ (and your
+              mixdowns and taped output); stereo is mixed to mono, any sample rate:
               Left/Right chooses, A lays it on the track chosen on the DECK from
               where the tape is. X on the DECK undoes it.
 SEND OVER WI-FI  A: a code to scan with your iPad or phone's camera (same Wi-Fi;
@@ -139,11 +140,25 @@ SEND OVER WI-FI  A: a code to scan with your iPad or phone's camera (same Wi-Fi;
               only sends, and nothing goes out to the internet. B closes it, Y
               looks through the card again. (Mix a tape down first for one stereo
               file: SHELF, SELECT.)
+              RECEIVING: off every time the screen opens. Press X, then X again to
+              confirm, and the page gets an upload button: send a WAV or AIFF from
+              your iPad and it becomes a new tape with the sound on track 1, ready
+              to edit (long ones are cut to LONGEST TAPE). X turns it off; closing
+              the screen turns it off. While it's on, anyone on the Wi-Fi with the
+              code can send. MP3 and M4A can't be read: export a WAV or AIFF first.
 POCKET MODE   A: the screen goes dark and the buttons lock; everything keeps
               running. Hold L1 + R1 together to wake it.
 LOOK          how FERRIC looks: PORTA ONE (charcoal), PORTASTUDIO (cream),
               CYANOTYPE (blueprint blue) or OXIDE (amber glow). Left/Right changes
               it at once; FERRIC remembers.
+
+QUICK MODE
+Press SELECT + START together for a stripped-down four-track: A records on the
+next empty track (A again ends the take and the tape winds back), B plays or
+stops, X undoes (again to redo), Y starts a new QUICK tape, L1/R1 jump or wind,
+MENU shows help. Inputs go to one track at a time. Everything saves itself on a
+tape named QUICK (they sit on the SHELF). SELECT + START again goes back to full
+FERRIC, on the tape and screen you left (a take in progress is ended first).
 
 SAVING
 A blank tape you never record on doesn't clutter the shelf. Tapes save themselves whenever the tape stops, and every 45 seconds while it
@@ -156,5 +171,6 @@ If something goes wrong, ferric-log.txt and launch-log.txt in this folder say wh
 FOR TINKERING
 make sim     the tape machine on a PC: timing, loops, undo, saving, weather, every screen
 make brick   the whole app on a pretend Brick: a first session, a second launch,
-             and a run with no adapter that records until the tape is full
+             a run with no adapter that records until the tape is full, and a
+             run of Quick mode and receiving a WAV over the Wi-Fi page
 Both run on every push (GitHub Actions) before the Brick build.

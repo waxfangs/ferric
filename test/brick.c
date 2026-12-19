@@ -26,6 +26,7 @@
 #include "../fx.h"
 #include "../view.h"
 #include "../send.h"
+#include <pthread.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
@@ -152,8 +153,8 @@ static long lag_between(int a, int b)
 
 /* ---------- the script ---------- */
 enum { L_UP, L_DOWN, L_LEFT, L_RIGHT, L_A, L_B, L_X, L_Y, L_L1, L_R1, L_L2, L_R2, L_START, L_SELECT, L_MENU };
-enum { K_TAP, K_HOLD, K_SHOT, K_CABLE, K_PLAYER, K_CHECK, K_QUIT, K_SAY, K_TABS };   /* K_TABS: arg taps of R2 */
-typedef struct { double t; int kind; int arg; double secs; const char *name; void (*fn)(void); } Step;
+enum { K_TAP, K_HOLD, K_SHOT, K_CABLE, K_PLAYER, K_CHECK, K_QUIT, K_SAY, K_TABS, K_UNTIL };   /* K_UNTIL: wait here (frames keep coming) till ready() */   /* K_TABS: arg taps of R2 */
+typedef struct { double t; int kind; int arg; double secs; const char *name; void (*fn)(void); int (*ready)(void); } Step;
 
 static const char *saying;
 static void say_(const char *s) { saying = s; }
@@ -381,13 +382,22 @@ static void snap(Snap *s)
     EngineView v; engine_view(&v);
     for (int k = 0; k < NTRK; k++) { engine_bench_get(k, &s->b[k]); s->pan[k] = v.pan[k]; s->mute[k] = v.mute[k]; }
 }
-static void c_wx_before(void) { snap(&snap0); }
+static int accident_lines(void)
+{
+    FILE *f = fopen("ferric-log.txt", "r"); char l[300]; int n = 0;
+    while (f && fgets(l, sizeof(l), f)) if (strstr(l, "accident: ")) n++;
+    if (f) fclose(f);
+    return n;
+}
+static int acc_before;
+static void c_wx_before(void) { snap(&snap0); acc_before = accident_lines(); }
 static void c_wx_on(void)
 {
     EngineView v; engine_view(&v);
     check(v.bench_on[0] && v.wx_semi[0] != 0.f, "WEATHER: A and RIGHT: the bench loop's speed starts to wander");
 }
-static void c_accident(void) { Snap s; snap(&s); check(memcmp(&s, &snap0, sizeof(s)) != 0, "Y: an accident happened"); }
+/* an accident may be "goes quiet, comes back": the log says it happened either way */
+static void c_accident(void) { Snap s; snap(&s); check(memcmp(&s, &snap0, sizeof(s)) != 0 || accident_lines() > acc_before, "Y: an accident happened"); }
 static void c_accident_undone(void) { Snap s; snap(&s); check(memcmp(&s, &snap0, sizeof(s)) == 0, "X: and it's undone, exactly"); }
 
 /* 0.4: sends, grains, taping the output, bringing a WAV in, copying, a quick listen, pocket mode */
@@ -426,6 +436,223 @@ static void c_listening(void) { EngineView v; engine_view(&v); check(v.previewin
 static void c_listened(void) { EngineView v; engine_view(&v); check(!v.previewing && v.used[0], "let go: it stops, and the deck still has its tape"); }
 static void c_pocket(void) { EngineView v; engine_view(&v); check(!v.playing, "POCKET MODE: B does nothing, the buttons are locked"); }
 static void c_awake(void) { EngineView v; engine_view(&v); check(v.playing, "L1 + R1 held: awake, and B plays again"); }
+
+
+/* run 5: receiving from the iPad, and QUICK mode */
+extern int app_quick(void);
+static int tapes_named(const char *prefix, int *id_out)
+{
+    DIR *d = opendir("tapes"); struct dirent *e; int n = 0;
+    while (d && (e = readdir(d))) if (!strncmp(e->d_name, "tape-", 5)) {
+        char p[300], l[160]; snprintf(p, sizeof(p), "tapes/%s/tape.txt", e->d_name);
+        FILE *f = fopen(p, "r");
+        while (f && fgets(l, sizeof(l), f)) if (!strncmp(l, "name ", 5) && !strncmp(l + 5, prefix, strlen(prefix))) { n++; if (id_out) *id_out = atoi(e->d_name + 5); }
+        if (f) fclose(f);
+    }
+    if (d) closedir(d);
+    return n;
+}
+static void c_q_on(void)
+{
+    EngineView v; engine_view(&v);
+    check(app_quick() && !v.playing && v.rec_track < 0, "SELECT + START together: QUICK mode, the tape stopped");
+    check(!v.loop_stage, "and START did not leave a loop mark behind");
+}
+static void c_q_t1(void)
+{
+    EngineView v; engine_view(&v);
+    check(v.used[0] && !v.used[1] && rms_track(0, 0.3, 2.0) > 0.05 && !v.playing && v.pos < SR / 2, "QUICK: A records on track 1, A again ends it and the tape winds back to where it began");
+}
+static void c_q_t2(void)
+{
+    EngineView v; engine_view(&v);
+    check(v.used[0] && v.used[1] && !v.used[2], "A again: the next take goes to track 2");
+}
+static void c_q_undo(void)
+{
+    EngineView v; engine_view(&v);
+    check(v.used[0] && !v.used[1], "X undoes the last take: track 2 is empty again");
+}
+static void c_q_t2again(void)
+{
+    EngineView v; engine_view(&v);
+    check(v.used[0] && v.used[1] && !v.used[2], "A after the undo: track 2 again, not track 3");
+}
+static void c_q_saved(void)
+{
+    int id = 0;
+    check(tapes_named("QUICK", &id) == 1 && fsize("tapes/tape-0001/t1.wav") > 44 + SR * 2, "it saved itself on a tape called QUICK");
+}
+static void c_q_newtape(void)
+{
+    EngineView v; engine_view(&v);
+    check(!v.used[0] && !v.used[1] && count_tapes() == 2, "Y: a new blank tape, the first QUICK tape is kept");
+}
+static void c_q_off(void)
+{
+    EngineView v; engine_view(&v);
+    check(!app_quick() && v.rec_track < 0, "SELECT + START again, even in a take: the take ends and FERRIC is full again");
+    check(tapes_named("QUICK", NULL) == 2, "and the QUICK tapes are on the shelf");
+}
+
+static unsigned char up_body[1 << 20]; static size_t up_len;
+static char up_resp[4096]; static volatile int up_done;
+static int http_post(const char *path, const char *extra, const unsigned char *body, size_t bl, char *out, size_t cap)
+{
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in a; memset(&a, 0, sizeof(a));
+    a.sin_family = AF_INET; a.sin_port = htons((uint16_t)send_port()); inet_pton(AF_INET, "127.0.0.1", &a.sin_addr);
+    struct timeval tv = { 30, 0 };
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    if (fd < 0 || connect(fd, (struct sockaddr *)&a, sizeof(a)) != 0) { if (fd >= 0) close(fd); return -1; }
+    char h[600];
+    int hn = snprintf(h, sizeof(h), "POST %s HTTP/1.1\r\nHost: x\r\n%sContent-Length: %zu\r\n\r\n", path, extra, bl);
+    if (send(fd, h, (size_t)hn, 0) < 0 || (bl && send(fd, body, bl, 0) < 0)) { close(fd); return -1; }
+    size_t n = 0; ssize_t r;
+    while (n < cap - 1 && (r = recv(fd, out + n, cap - 1 - n, 0)) > 0) n += (size_t)r;
+    out[n] = 0; close(fd);
+    return (int)n;
+}
+static int tapes_before;
+static void c_r_off(void)
+{
+    static char r[2048], req[200];
+    tapes_before = count_tapes();
+    snprintf(req, sizeof(req), "GET /%s/ HTTP/1.1\r\nHost: x\r\n\r\n", send_code());
+    int n = http(req, r, sizeof(r));
+    check(n > 0 && !strstr(r, "type='file'") && !strstr(r, "type=\"file\"") && !send_receive_on(), "the page has no upload button until you turn receiving on");
+    snprintf(req, sizeof(req), "/%s/u", send_code());
+    n = http_post(req, "X-Ferric-Upload: 1\r\nX-Ferric-Name: a.wav\r\n", (const unsigned char *)"RIFFxxxxWAVEfmt ", 16, r, sizeof(r));
+    check(n > 0 && (strstr(r, "403") || strstr(r, "405")) && count_tapes() == tapes_before, "and a file sent anyway is turned away");
+}
+static void c_r_asked(void) { check(!send_receive_on(), "X on the Wi-Fi screen only asks: nothing is allowed yet"); }
+static void c_r_on(void) { check(send_receive_on(), "X again: receiving is on"); }
+static void *up_thread(void *arg)
+{
+    (void)arg;
+    char path[200];
+    snprintf(path, sizeof(path), "/%s/u", send_code());
+    int n = http_post(path, "X-Ferric-Upload: 1\r\nX-Ferric-Name: ipad%20jam.wav\r\n", up_body, up_len, up_resp, sizeof(up_resp));
+    if (n <= 0) snprintf(up_resp, sizeof(up_resp), "no answer");
+    up_done = 1;
+    return NULL;
+}
+static int r_upload_done(void) { return up_done; }
+static void c_r_upload_start(void)
+{
+    static char r[2048]; char path[200];
+    /* first the things that are refused before the app is even asked */
+    snprintf(path, sizeof(path), "/%s/u", send_code());
+    unsigned char id3[64] = "ID3\x03\x00\x00\x00\x00\x00\x00 not a wav at all, just an mp3-ish header....";
+    int n = http_post(path, "X-Ferric-Upload: 1\r\nX-Ferric-Name: song.mp3\r\n", id3, sizeof(id3), r, sizeof(r));
+    check(n > 0 && strstr(r, "415") && strstr(r, "WAV"), "an MP3 is turned away, and the page says to send WAV or AIFF");
+    n = http_post(path, "X-Ferric-Name: a.wav\r\n", id3, sizeof(id3), r, sizeof(r));
+    check(n > 0 && strstr(r, " 400 "), "a post that didn't come from the page itself is refused");
+    /* a 24-bit stereo WAV at 44.1 kHz, a second and a half, like an iPad would send */
+    const int rate = 44100, frames = rate * 3 / 2; size_t dl = (size_t)frames * 6;
+    unsigned char *w = up_body;
+    memcpy(w, "RIFF", 4); unsigned v = (unsigned)(36 + dl); memcpy(w + 4, &v, 4); memcpy(w + 8, "WAVEfmt ", 8);
+    v = 16; memcpy(w + 16, &v, 4); unsigned short s = 1; memcpy(w + 20, &s, 2); s = 2; memcpy(w + 22, &s, 2);
+    v = (unsigned)rate; memcpy(w + 24, &v, 4); v = (unsigned)rate * 6; memcpy(w + 28, &v, 4); s = 6; memcpy(w + 32, &s, 2); s = 24; memcpy(w + 34, &s, 2);
+    memcpy(w + 36, "data", 4); v = (unsigned)dl; memcpy(w + 40, &v, 4);
+    for (int i = 0; i < frames; i++) for (int c = 0; c < 2; c++) {
+        int x = (int)(0.5 * 8388607.0 * sin(2 * M_PI * (c ? 330.0 : 220.0) * i / rate));
+        unsigned char *p = w + 44 + (size_t)i * 6 + c * 3; p[0] = (unsigned char)x; p[1] = (unsigned char)(x >> 8); p[2] = (unsigned char)(x >> 16);
+    }
+    up_len = 44 + dl; up_done = 0;
+    pthread_t th; pthread_create(&th, NULL, up_thread, NULL); pthread_detach(th);
+}
+static void c_r_upload_ok(void)
+{
+    int id = 0;
+    check(strstr(up_resp, " 200 ") && strstr(up_resp, "Got it"), "a 24-bit stereo WAV from the iPad is accepted");
+    EngineView v; engine_view(&v);
+    check(v.used[0] && !v.used[1] && v.len > SR * 14 / 10 && v.len < SR * 16 / 10, "it is now the deck's tape, the sound on track 1 and only there");
+    check(rms_track(0, 0.2, 1.2) > 0.1, "and it is really there (a tone, mixed to mono)");
+    check(tapes_named("IPAD JAM", &id) == 1, "the tape is named after the file");
+    check(fsize("uploads/ipad jam.wav") < 0 && fsize("uploads/.in-upload.part") < 0, "the upload's temporary file is gone");
+}
+static void c_r_off_again(void) { check(!send_receive_on(), "X again: receiving is off, straight away"); }
+static void c_r_closed(void)
+{
+    static char r[2048], req[200];
+    check(!send_on(), "B closes the Wi-Fi screen: the page goes away, and receiving with it");
+    (void)r; (void)req;
+}
+static const Step RUN5[] = {
+    { 0.8, K_SHOT, 0, 0, "50-first-run", NULL, NULL },
+    { 1.0, K_TAP, L_A, 0, NULL, NULL, NULL },
+    { 1.2, K_PLAYER, 2, 0, NULL, NULL, NULL },
+    { 1.6, K_HOLD, L_SELECT, 0.35, NULL, NULL, NULL },
+    { 1.6001, K_HOLD, L_START, 0.35, NULL, NULL, NULL },
+    { 2.3, K_CHECK, 0, 0, NULL, c_q_on, NULL },
+    { 2.4, K_SHOT, 0, 0, "51-quick-empty", NULL, NULL },
+    { 2.6, K_TAP, L_A, 0, NULL, NULL, NULL },
+    { 4.0, K_SHOT, 0, 0, "52-quick-recording", NULL, NULL },
+    { 5.0, K_TAP, L_A, 0, NULL, NULL, NULL },
+    { 5.4, K_CHECK, 0, 0, NULL, c_q_t1, NULL },
+    { 5.6, K_TAP, L_A, 0, NULL, NULL, NULL },
+    { 7.4, K_TAP, L_A, 0, NULL, NULL, NULL },
+    { 7.8, K_CHECK, 0, 0, NULL, c_q_t2, NULL },
+    { 8.0, K_SHOT, 0, 0, "53-quick-two", NULL, NULL },
+    { 8.2, K_TAP, L_X, 0, NULL, NULL, NULL },
+    { 8.6, K_CHECK, 0, 0, NULL, c_q_undo, NULL },
+    { 8.8, K_TAP, L_A, 0, NULL, NULL, NULL },
+    { 10.0, K_TAP, L_A, 0, NULL, NULL, NULL },
+    { 10.4, K_CHECK, 0, 0, NULL, c_q_t2again, NULL },
+    { 10.6, K_TAP, L_B, 0, NULL, NULL, NULL },
+    { 11.8, K_SHOT, 0, 0, "54-quick-playing", NULL, NULL },
+    { 12.2, K_TAP, L_B, 0, NULL, NULL, NULL },
+    { 12.4, K_TAP, L_MENU, 0, NULL, NULL, NULL },
+    { 12.6, K_SHOT, 0, 0, "55-quick-guide", NULL, NULL },
+    { 12.8, K_TAP, L_B, 0, NULL, NULL, NULL },
+    { 14.0, K_CHECK, 0, 0, NULL, c_q_saved, NULL },
+    { 14.2, K_TAP, L_Y, 0, NULL, NULL, NULL },
+    { 14.6, K_CHECK, 0, 0, NULL, c_q_newtape, NULL },
+    { 14.8, K_TAP, L_A, 0, NULL, NULL, NULL },
+    { 16.0, K_HOLD, L_START, 0.35, NULL, NULL, NULL },
+    { 16.0001, K_HOLD, L_SELECT, 0.35, NULL, NULL, NULL },
+    { 17.3, K_CHECK, 0, 0, NULL, c_q_off, NULL },
+    { 17.4, K_SHOT, 0, 0, "56-back-in-full", NULL, NULL },
+    { 17.8, K_TAP, L_L2, 0, NULL, NULL, NULL },
+    { 18.0, K_TAP, L_DOWN, 0, NULL, NULL, NULL },
+    { 18.1, K_TAP, L_DOWN, 0, NULL, NULL, NULL },
+    { 18.2, K_TAP, L_DOWN, 0, NULL, NULL, NULL },
+    { 18.3, K_TAP, L_DOWN, 0, NULL, NULL, NULL },
+    { 18.4, K_TAP, L_DOWN, 0, NULL, NULL, NULL },
+    { 18.5, K_TAP, L_DOWN, 0, NULL, NULL, NULL },
+    { 18.6, K_TAP, L_DOWN, 0, NULL, NULL, NULL },
+    { 18.7, K_TAP, L_DOWN, 0, NULL, NULL, NULL },
+    { 18.8, K_TAP, L_DOWN, 0, NULL, NULL, NULL },
+    { 18.9, K_TAP, L_DOWN, 0, NULL, NULL, NULL },
+    { 19.0, K_TAP, L_DOWN, 0, NULL, NULL, NULL },
+    { 19.1, K_TAP, L_DOWN, 0, NULL, NULL, NULL },
+    { 19.2, K_TAP, L_DOWN, 0, NULL, NULL, NULL },
+    { 19.3, K_TAP, L_DOWN, 0, NULL, NULL, NULL },
+    { 19.6, K_TAP, L_A, 0, NULL, NULL, NULL },
+    { 19.8, K_CHECK, 0, 0, NULL, c_r_off, NULL },
+    { 19.85, K_SHOT, 0, 0, "57-send-receive-off", NULL, NULL },
+    { 20.0, K_TAP, L_X, 0, NULL, NULL, NULL },
+    { 20.2, K_SHOT, 0, 0, "58-send-receive-ask", NULL, NULL },
+    { 20.3, K_CHECK, 0, 0, NULL, c_r_asked, NULL },
+    { 20.5, K_TAP, L_X, 0, NULL, NULL, NULL },
+    { 20.7, K_CHECK, 0, 0, NULL, c_r_on, NULL },
+    { 20.75, K_SHOT, 0, 0, "59-send-receive-on", NULL, NULL },
+    { 21.0, K_CHECK, 0, 0, NULL, c_r_upload_start, NULL },
+    { 21.1, K_UNTIL, 0, 0, NULL, NULL, r_upload_done },
+    { 21.2, K_CHECK, 0, 0, NULL, c_r_upload_ok, NULL },
+    { 21.3, K_SHOT, 0, 0, "60-send-received", NULL, NULL },
+    { 21.5, K_TAP, L_X, 0, NULL, NULL, NULL },
+    { 21.7, K_CHECK, 0, 0, NULL, c_r_off_again, NULL },
+    { 21.9, K_TAP, L_B, 0, NULL, NULL, NULL },
+    { 22.2, K_CHECK, 0, 0, NULL, c_r_closed, NULL },
+    { 22.5, K_TAP, L_L2, 0, NULL, NULL, NULL },
+    { 22.6, K_TAP, L_L2, 0, NULL, NULL, NULL },
+    { 22.8, K_TABS, 6, 0, NULL, NULL, NULL },
+    { 23.2, K_SHOT, 0, 0, "61-new-tape-in-deck", NULL, NULL },
+    { 24.0, K_HOLD, L_MENU, 1.6, NULL, NULL, NULL },
+    { 30.0, K_QUIT, 0, 0, NULL, NULL, NULL },
+};
 
 static const Step RUN1[] = {
     { 0.8, K_SHOT, 0, 0, "01-first-run-guide", NULL },
@@ -851,8 +1078,16 @@ static void run_script(void)
         if (t >= MASH_SECS) mash_end(); else mash_step(t);
     }
     while (step_i < nsteps && script[step_i].t <= t) {
-        const Step *s = &script[step_i++];
+        const Step *s = &script[step_i];
+        if (s->kind == K_UNTIL) {
+            static int waited;
+            if (!s->ready() && waited++ < 4000) break;      /* a few seconds of real time at most */
+            if (waited >= 4000) check(0, "waited too long for the other side");
+            waited = 0;
+        }
+        step_i++;
         switch (s->kind) {
+        case K_UNTIL: break;
         case K_TAP: button(s->arg, 1, s->t); button(s->arg, 0, s->t + 0.08); break;
         case K_TABS: for (int k = 0; k < s->arg; k++) { button(L_R2, 1, s->t + 0.07 * k); button(L_R2, 0, s->t + 0.07 * k + 0.035); } break;
         case K_HOLD: button(s->arg, 1, s->t); button(s->arg, 0, s->t + s->secs); break;
@@ -886,7 +1121,7 @@ __attribute__((constructor)) static void setup_world(void)
     char cfg[600];
     snprintf(cfg, sizeof(cfg), "%s/../trimui/controls.cfg", shots);
     char cmd[1600];
-    if (run_no == 1 || run_no == 3 || run_no == 4) {
+    if (run_no == 1 || run_no == 3 || run_no == 4 || run_no == 5) {
         snprintf(cmd, sizeof(cmd), "rm -rf /tmp/ferric-brick && mkdir -p /tmp/ferric-brick && cp '%s' /tmp/ferric-brick/", cfg);
         if (system(cmd) != 0) exit(2);
     }
@@ -895,8 +1130,8 @@ __attribute__((constructor)) static void setup_world(void)
         if (system("sed -i 's/^longest_tape_minutes.*/longest_tape_minutes = 5/' /tmp/ferric-brick/controls.cfg") != 0) exit(2);
     }
     if (chdir("/tmp/ferric-brick") != 0) exit(2);
-    script = run_no == 1 ? RUN1 : run_no == 2 ? RUN2 : RUN3;
-    nsteps = run_no == 1 ? (int)(sizeof(RUN1) / sizeof(RUN1[0])) : run_no == 2 ? (int)(sizeof(RUN2) / sizeof(RUN2[0])) : (int)(sizeof(RUN3) / sizeof(RUN3[0]));
+    script = run_no == 1 ? RUN1 : run_no == 2 ? RUN2 : run_no == 5 ? RUN5 : RUN3;
+    nsteps = run_no == 1 ? (int)(sizeof(RUN1) / sizeof(RUN1[0])) : run_no == 2 ? (int)(sizeof(RUN2) / sizeof(RUN2[0])) : run_no == 5 ? (int)(sizeof(RUN5) / sizeof(RUN5[0])) : (int)(sizeof(RUN3) / sizeof(RUN3[0]));
     if (run_no == 4) {   /* no script: the mash is the whole show */
         nsteps = 0;
         const char *sd = getenv("FERRIC_SEED");

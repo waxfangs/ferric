@@ -11,7 +11,7 @@ enum { TAB_DECK, TAB_BENCH, TAB_FX, TAB_WEATHER, TAB_MIXER, TAB_SHELF, TAB_SETUP
 extern const char *TAB_NAMES[TAB_COUNT];
 
 #define SETUP_MAX 24
-#define GUIDE_PAGES 6
+#define GUIDE_PAGES 7
 
 typedef struct {
     double t;
@@ -59,7 +59,7 @@ typedef struct {
     int previewing;                     /* a quick listen is playing */
     int rec_wait;                       /* A arms (waits for sound) rather than recording now */
     float trig_db;                      /* how loud the sound that starts an armed take is */
-    int guide_page;                     /* 0 DECK, 1 BENCH, 2 FX, 3 WEATHER, 4 MIXER, 5 SHELF */
+    int guide_page;                     /* 0 DECK, 1 BENCH, 2 FX, 3 WEATHER, 4 MIXER, 5 SHELF, 6 QUICK */
     int pair_in;                        /* INPUTS: TWO */
     float bpm;
     int mix_knob;                       /* the MIXER knob Y turns: 0 PAN, 1 HIGH, 2 LOW */
@@ -73,6 +73,14 @@ typedef struct {
     int send_files, send_seen, send_going, send_sent;
     char send_name[96]; float send_part;    /* a download in progress */
     char send_last[96];
+    /* ...and receiving (X there; off unless turned on) */
+    int send_recv_on, send_recv_going, send_recv_n;
+    char send_recv_name[96]; float send_recv_part;
+    const char *send_recv_msg;          /* what happened with the last file (the Brick's words) */
+    int send_recv_bad;
+    /* QUICK mode */
+    int quick;                          /* the stripped-down screen */
+    int quick_next;                     /* the track A records on next, -1 when all four are used */
 } UiState;
 
 #define NLOOKS 4

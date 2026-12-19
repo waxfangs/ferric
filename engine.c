@@ -847,6 +847,14 @@ void engine_loop_mark(void)
     unlock();
 }
 
+void engine_loop_restore(int stage, int on, long in, long out)
+{
+    lock();
+    loop_stage = stage < 0 || stage > 2 ? 0 : stage; loop_on = on && loop_stage == 2; loop_in = in; loop_out = out;
+    meta_dirty = 1;
+    unlock();
+}
+
 void engine_loop_set(int on, long in, long out)
 {
     lock();

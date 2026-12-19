@@ -122,6 +122,8 @@ static void echo(Fx *f, float *l, float *r)
         float p = (float)f->echo_w - f->echo_d, q = (float)f->echo_w - f->echo_d * 1.031f;
         while (p < 0) p += (float)f->echo_n;
         while (q < 0) q += (float)f->echo_n;
+        if (p >= (float)f->echo_n) p = 0.f;   /* a tiny negative p can round up to exactly echo_n */
+        if (q >= (float)f->echo_n) q = 0.f;
         int i = (int)p, j = i + 1 >= f->echo_n ? 0 : i + 1; float fr = p - (float)i;
         el = f->echo[i * 2] + (f->echo[j * 2] - f->echo[i * 2]) * fr;
         i = (int)q; j = i + 1 >= f->echo_n ? 0 : i + 1; fr = q - (float)i;

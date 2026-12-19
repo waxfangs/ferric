@@ -7,7 +7,7 @@ ifeq ($(shell uname -m),aarch64)
 CFLAGS += -mcpu=cortex-a53
 endif
 
-CORE = engine.c fx.c store.c log.c weather.c
+CORE = engine.c fx.c store.c log.c weather.c decode.c
 SRC  = main.c audio.c view.c draw.c battery.c platform.c send.c qr.c $(CORE)
 HDR  = $(wildcard *.h)
 
@@ -33,6 +33,7 @@ brick: test/brick.c test/sdl/SDL.h $(SRC) $(HDR)
 > FERRIC_RUN=1 FERRIC_SHOTS=shots ./brick > brick-run1.txt; s=$$?; grep -E "^  (ok|FAIL)|^run|measured|lines up" brick-run1.txt; [ $$s -eq 0 ]
 > FERRIC_RUN=2 FERRIC_SHOTS=shots ./brick > brick-run2.txt; s=$$?; grep -E "^  (ok|FAIL)|^run" brick-run2.txt; [ $$s -eq 0 ]
 > FERRIC_RUN=3 FERRIC_SHOTS=shots ./brick > brick-run3.txt; s=$$?; grep -E "^  (ok|FAIL)|^run" brick-run3.txt; [ $$s -eq 0 ]
+> FERRIC_RUN=5 FERRIC_SHOTS=shots ./brick > brick-run5.txt; s=$$?; grep -E "^  (ok|FAIL)|^run" brick-run5.txt; [ $$s -eq 0 ]
 
 # PC-only: the button-mashing run, built with the address and undefined-behaviour checkers.
 # 20 pretend minutes of random presses; the sound must stay finite and nothing may crash.

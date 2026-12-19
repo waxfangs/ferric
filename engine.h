@@ -104,6 +104,7 @@ void engine_shuttle(int dir);       /* hold to wind: -1 back, 1 forward, 0 let g
 void engine_locate(double pos);
 void engine_loop_mark(void);        /* IN here, then OUT here (loops), then off */
 void engine_loop_set(int on, long in, long out);
+void engine_loop_restore(int stage, int on, long in, long out);   /* the loop exactly as it was (a stage: 0 none, 1 IN set, 2 looping) */
 
 /* the tracks */
 void engine_set_vol(int trk, float v);      /* 0..1.25 */
