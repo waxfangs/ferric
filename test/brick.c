@@ -682,7 +682,7 @@ static const Step RUN1[] = {
     { 15.5, K_CHECK, 0, 0, NULL, c_t1 },
     { 15.6, K_PLAYER, 1, 0, NULL, NULL },
     { 17.0, K_CHECK, 0, 0, NULL, c_t1_saved },
-    { 17.2, K_TAP, L_RIGHT, 0, NULL, NULL },
+    { 17.2, K_TAP, L_DOWN, 0, NULL, NULL },
     { 17.4, K_TAP, L_L1, 0, NULL, NULL },                /* jump to the start */
     { 17.6, K_TAP, L_A, 0, NULL, NULL },                 /* arm track 2... */
     { 17.75, K_TAP, L_B, 0, NULL, NULL },                /* ...and play along: it starts at the first note */
@@ -694,7 +694,7 @@ static const Step RUN1[] = {
     { 28.5, K_TAP, L_START, 0, NULL, NULL },             /* loop OUT */
     { 28.7, K_CHECK, 0, 0, NULL, c_loop },
     { 28.9, K_TAP, L_Y, 0, NULL, NULL },                 /* add on */
-    { 29.1, K_TAP, L_RIGHT, 0, NULL, NULL },
+    { 29.1, K_TAP, L_DOWN, 0, NULL, NULL },
     { 29.3, K_TAP, L_A, 0, NULL, NULL },                 /* layer on track 3 */
     { 31.0, K_SHOT, 0, 0, "06-looping-layering", NULL },
     { 35.0, K_TAP, L_A, 0, NULL, NULL },
@@ -738,7 +738,7 @@ static const Step RUN1[] = {
     { 49.2, K_SHOT, 0, 0, "11-shelf-mixdown", NULL },
     { 49.5, K_TAP, L_MENU, 0, NULL, NULL },
     /* the bench: track 1 at half speed, its loop made longer; track 2 backwards; they drift */
-    { 49.7, K_TAP, L_LEFT, 0, NULL, NULL }, { 49.9, K_TAP, L_LEFT, 0, NULL, NULL },   /* track 1 */
+    { 49.7, K_TAP, L_UP, 0, NULL, NULL }, { 49.9, K_TAP, L_UP, 0, NULL, NULL },   /* track 1 */
     { 50.1, K_TAP, L_L1, 0, NULL, NULL },                /* to the start of the tape */
     { 50.3, K_TABS, 1, 0, NULL, NULL },                  /* BENCH */
     { 50.6, K_TAP, L_A, 0, NULL, NULL },                 /* on the bench */
@@ -747,7 +747,7 @@ static const Step RUN1[] = {
     { 51.2, K_HOLD, L_RIGHT, 1.2, NULL, NULL },          /* longer */
     { 52.6, K_CHECK, 0, 0, NULL, c_bench1 },
     { 52.8, K_TAP, L_MENU, 0, NULL, NULL },
-    { 53.0, K_TAP, L_RIGHT, 0, NULL, NULL },             /* track 2 */
+    { 53.0, K_TAP, L_DOWN, 0, NULL, NULL },             /* track 2 */
     { 53.2, K_TABS, 1, 0, NULL, NULL },
     { 53.5, K_TAP, L_A, 0, NULL, NULL },
     { 53.7, K_TAP, L_X, 0, NULL, NULL },                 /* backwards */
@@ -804,7 +804,7 @@ static const Step RUN1[] = {
     { 75.8, K_TAP, L_B, 0, NULL, NULL },
     { 76.2, K_CHECK, 0, 0, NULL, c_taped },
     { 76.4, K_TAP, L_MENU, 0, NULL, NULL },
-    { 76.6, K_TAP, L_RIGHT, 0, NULL, NULL }, { 76.8, K_TAP, L_RIGHT, 0, NULL, NULL },   /* track 4 */
+    { 76.6, K_TAP, L_DOWN, 0, NULL, NULL }, { 76.8, K_TAP, L_DOWN, 0, NULL, NULL },   /* track 4 */
     { 76.95, K_TAP, L_L1, 0, NULL, NULL }, { 77.1, K_TAP, L_L1, 0, NULL, NULL },   /* back to the start */
     { 77.2, K_TABS, 6, 0, NULL, NULL },                  /* SETUP */
     { 77.8, K_TAP, L_DOWN, 0, NULL, NULL }, { 77.95, K_TAP, L_DOWN, 0, NULL, NULL },   /* BRING IN A WAV (the tape group) */

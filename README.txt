@@ -28,8 +28,8 @@ MENU          back to the DECK. On the DECK: what the buttons do, a page for eac
 To close FERRIC: SETUP > QUIT FERRIC, press A twice (or hold MENU).
 
 DECK
-Left / Right  choose a track (1-4)
-Up / Down     that track's level
+Up / Down     choose a track (1-4)
+Left / Right  that track's level
 A             arm that track: the tape waits. Play, and it records from your first
               note. A or B ends the take and the tape goes back to where it began,
               so B plays it back. (Armed with the tape playing, your first note

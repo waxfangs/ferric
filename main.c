@@ -1087,8 +1087,10 @@ static void repeatable(int b)
         return;
     }
     if (tab == TAB_DECK || tab == TAB_MIXER) {
-        if (b == B_UP || b == B_DOWN) {
-            float nv = v.vol[sel] + (b == B_UP ? 0.025f : -0.025f);
+        /* the deck stacks its tracks, so there Up/Down choose and Left/Right turn the level; the mixer's faders stand side by side, so there it is the other way round */
+        int lvl_dn = tab == TAB_DECK ? B_LEFT : B_DOWN, lvl_up = tab == TAB_DECK ? B_RIGHT : B_UP;
+        if (b == lvl_up || b == lvl_dn) {
+            float nv = v.vol[sel] + (b == lvl_up ? 0.025f : -0.025f);
             nv = nv < 0.f ? 0.f : nv > 1.25f ? 1.25f : nv;
             engine_set_vol(sel, nv);
             if (tab == TAB_DECK) {
@@ -1120,14 +1122,14 @@ static void tab_press(int b, double now)
     switch (tab) {
     case TAB_DECK:
         switch (b) {
-        case B_LEFT: case B_RIGHT:
-            sel = (sel + (b == B_RIGHT ? 1 : NTRK - 1)) % NTRK; mark();
+        case B_UP: case B_DOWN:
+            sel = (sel + (b == B_DOWN ? 1 : NTRK - 1)) % NTRK; mark();
             if (v.armed >= 0) {   /* the arm goes with the chosen track */
                 if (v.bench_on[sel] || (pair_in && v.bench_on[sel ^ 1])) { engine_arm(-1); say("TRACK %d IS ON THE BENCH: NOT ARMED", sel + 1); }
                 else { engine_arm(sel); say("%s ARMED", trk_name(sel)); }
             }
             break;
-        case B_UP: case B_DOWN: repeatable(b); break;
+        case B_LEFT: case B_RIGHT: repeatable(b); break;
         case B_A: {
             AudioStatus as; audio_status(&as);
             if (v.rec_track >= 0 && (v.rec_track == sel || v.rec_track2 == sel)) {
