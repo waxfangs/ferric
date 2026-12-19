@@ -28,7 +28,11 @@ To close FERRIC: SETUP > QUIT FERRIC, press A twice (or hold MENU).
 DECK
 Left / Right  choose a track (1-4)
 Up / Down     that track's level
-A             record on that track (press again to stop recording, the tape keeps playing)
+A             arm that track: the tape waits. Play, and it records from your first
+              note. A or B ends the take and the tape goes back to where it began,
+              so B plays it back. (Armed with the tape playing, your first note
+              punches in, in time.) A again before playing: not armed.
+              In a loop, A ends the take and it keeps going round for the next layer.
 X             undo the last take (again to redo)
 Y             takes REPLACE what was there, or ADD on top (sound on sound)
 START         loop: press at the start, press at the end, it loops. Again: loop off.
@@ -99,6 +103,12 @@ Tapes wear as they're played: on the shelf the labels yellow, the shells
 scuff, corners peel. With WEAR turned up, worn tapes sound it too.
 
 SETUP also has
+A ON THE DECK  ARMS (waits for sound, the default) or RECORDS NOW (the old way:
+              A starts recording straight away and the tape keeps playing after).
+SOUND STARTS A TAKE AT  how loud the first sound has to be. Set it just above
+              the hiss you see on the IN meter when nothing plays (the red line).
+STOP AFTER SILENCE  NEVER (only A or B ends a take: best for drones), or a take
+              started by a sound ends by itself after that many seconds of quiet.
 BRING IN A WAV  16-bit WAVs from bring-in/ (and your mixdowns and taped output):
               Left/Right chooses, A lays it on the track chosen on the DECK from
               where the tape is. X on the DECK undoes it.

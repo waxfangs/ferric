@@ -331,17 +331,6 @@ static void hints(const char *s)
     }
 }
 
-/* a line printed on the panel round a group of controls, its name set into the line */
-static void section(int x, int y, int w, int h, const char *label)
-{
-    dr_round_line(x, y, w, h, 3, col_mix(BG, INK, .32f), 1.f);
-    if (label) {
-        int tw = dr_text_w(label, 1);
-        dr_blend(x + 7, y - 1, tw + 8, 3, BG, 1.f);
-        dr_text(x + 11, y - 3, label, 1, DIM, 1.f);
-    }
-}
-
 /* a VU meter: lit face, printed scale with its red end, a needle. 0 VU is -3 dB on the tape. */
 static float vu_pos(float vu) { return clampf((powf(10.f, vu / 20.f) - .1f) / (1.4125f - .1f), 0.f, 1.f); }
 static void vu(int x, int y, int w, int h, float v, const char *label)
@@ -509,17 +498,20 @@ static void deck(const UiState *u)
     int cw = counter(rx, 34, b);
     if (GLOW) dr_bloom(rx - 12, 22, cw + 24, 52, 4, GLOWC, THEME == 2 ? .7f : 1.1f);
     const char *st; Col sc = DIM;
+    int armed = e->armed >= 0 && e->rec_track < 0;
     if (e->rec_track >= 0) { snprintf(b, sizeof(b), "RECORDING TRACK %d", e->rec_track + 1); st = b; sc = RED; }
+    else if (armed) { snprintf(b, sizeof(b), "ARMED %d: PLAY TO RECORD", e->armed + 1); st = b; sc = RED; }
     else if (e->shuttle < 0) st = "<< REWIND";
     else if (e->shuttle > 0) st = "WIND >>";
     else if (e->playing) { st = "PLAYING"; sc = INK; }
     else st = "STOPPED";
     if (e->rec_track >= 0) dr_disc(rx + 4, 77, 4, RED, 0.6f + 0.4f * sinf((float)u->t * 6.f));
-    dr_text(rx + (e->rec_track >= 0 ? 14 : 0), 74, st, 1, sc, 1.f);
+    else if (armed) dr_ring(rx + 4, 77, 4, RED, 0.55f + 0.45f * sinf((float)u->t * 2.5f));
+    dr_text(rx + (e->rec_track >= 0 || armed ? 14 : 0), 74, st, 1, sc, 1.f);
     char tl[24];
     fmt_time((double)e->len / rate, tl, sizeof(tl), 0);
     snprintf(b, sizeof(b), "TAPE %s", tl);
-    dr_text_r(SCR_W - 12, 74, b, 1, DIM, 1.f);
+    if (!armed) dr_text_r(SCR_W - 12, 74, b, 1, DIM, 1.f);
 
     /* loop */
     char li[16], lo[16];
@@ -586,6 +578,7 @@ static void deck(const UiState *u)
         snprintf(n, sizeof(n), "%d", t + 1);
         dr_text(12, y + 8, n, 3, audible ? TRK[t] : FAINT, 1.f);
         if (e->rec_track == t) dr_disc(40, y + 12, 4, RED, 0.6f + 0.4f * sinf((float)u->t * 6.f));
+        else if (armed && e->armed == t) dr_ring(40, y + 12, 4, RED, 0.55f + 0.45f * sinf((float)u->t * 2.5f));
         if (e->mute[t]) dr_text(34, y + 24, "M", 1, RED, 1.f);
         if (e->solo[t]) dr_text(44, y + 24, "S", 1, ACC, 1.f);
         if (e->bench_on[t]) dr_text(34, y + 24, e->mute[t] ? "  B" : "B", 1, TRK[t], 1.f);
@@ -599,7 +592,8 @@ static void deck(const UiState *u)
     }
     if (e->len == 0 && e->rec_track < 0) {
         char h[64];
-        snprintf(h, sizeof(h), "A TO RECORD ON TRACK %d", u->sel + 1);
+        if (armed) snprintf(h, sizeof(h), "TRACK %d IS ARMED: PLAY AND IT RECORDS", e->armed + 1);
+        else snprintf(h, sizeof(h), u->rec_wait ? "A TO ARM TRACK %d, THEN PLAY" : "A TO RECORD ON TRACK %d", u->sel + 1);
         dr_text_c(lx + lw / 2 + 10, ly + 2 * lh - 10, "A BLANK TAPE", 2, DIM, 0.9f);
         dr_text_c(lx + lw / 2 + 10, ly + 2 * lh + 12, h, 1, DIM, 0.9f);
     }
@@ -607,7 +601,10 @@ static void deck(const UiState *u)
     dr_vline(px, ly - 6, ly + 4 * lh + 5, e->rec_track >= 0 ? RED : INK, 1.f);
     dr_tri((float)px - 4, (float)ly - 9, (float)px + 4, (float)ly - 9, (float)px, (float)ly - 3, e->rec_track >= 0 ? RED : INK, 1.f);
 
-    hints("A REC   B PLAY   X UNDO   Y MODE   START LOOP   L1/R1 WIND   L2/R2 SCREENS");
+    if (!u->rec_wait) hints("A REC   B PLAY   X UNDO   Y MODE   START LOOP   L1/R1 WIND   L2/R2 SCREENS");
+    else if (e->rec_track >= 0) hints("A END TAKE   B STOP   X UNDO   Y MODE   START LOOP   L1/R1 WIND   L2/R2 SCREENS");
+    else if (armed) hints("A DISARM   B PLAY ALONG   X UNDO   Y MODE   START LOOP   L1/R1 WIND   L2/R2 SCREENS");
+    else hints("A ARM   B PLAY   X UNDO   Y MODE   START LOOP   L1/R1 WIND   L2/R2 SCREENS");
 }
 
 /* ---------- BENCH ---------- */
@@ -974,19 +971,23 @@ static void shelf(const UiState *u)
 
 static void setup(const UiState *u)
 {
-    int y = 34;
+    int y = 30, rh = u->setup_n > 13 ? 16 : 20;
     for (int i = 0; i < u->setup_n; i++) {
         int sel = i == u->setup_row;
-        if (sel) dr_round(14, y - 5, SCR_W - 28, 18, 4, PANEL, 1.f);
-        if (sel) dr_round_line(14, y - 5, SCR_W - 28, 18, 4, col_scale(ACC, .7f), 1.f);
+        if (sel) dr_round(14, y - 4, SCR_W - 28, rh - 1, 4, PANEL, 1.f);
+        if (sel) dr_round_line(14, y - 4, SCR_W - 28, rh - 1, 4, col_scale(ACC, .7f), 1.f);
         dr_text(26, y, u->setup_name[i], 1, sel ? INK : DIM, 1.f);
         char v[48];
         snprintf(v, sizeof(v), sel ? G_LEFT " %s " G_RIGHT : "%s", u->setup_val[i]);
         dr_text_r(SCR_W - 26, y, v, 1, sel ? INK : DIM, 1.f);
-        y += 20;
+        y += rh;
     }
     dr_text(26, y + 4, "IN", 1, DIM, 1.f);
     meter_h(46, y + 4, SCR_W - 72, 7, u->ev.in_peak, ACC);
+    if (u->rec_wait) {   /* where a sound starts an armed take, on the same scale as the meter */
+        int mx = 46 + (int)(clampf((u->trig_db + 48.f) / 48.f, 0.f, 1.f) * (SCR_W - 72));
+        dr_vline(mx, y + 1, y + 13, RED, 1.f);
+    }
     y += 18;
     if (u->setup_help) {
         /* the help, wrapped */
@@ -1017,8 +1018,8 @@ static void guide(const UiState *u)
         { "ONCE", "SETUP > MEASURE LATENCY, SO YOUR OVERDUBS LINE UP" },
         { "", "" },
         { "LEFT/RIGHT", "CHOOSE A TRACK (1-4)" },
-        { "A", "RECORD ON IT. A AGAIN: STOP RECORDING" },
-        { "B", "PLAY / STOP" },
+        { "A", "" },
+        { "B", "PLAY / STOP. AFTER A TAKE THE TAPE IS BACK AT ITS START" },
         { "X", "UNDO THE LAST TAKE (AGAIN TO REDO)" },
         { "START", "AT THE START, THEN AT THE END: IT LOOPS" },
         { "Y", "TAKES REPLACE, OR ADD ON TOP (FOR LAYERING)" },
@@ -1029,7 +1030,9 @@ static void guide(const UiState *u)
     };
     int y = 64;
     for (size_t i = 0; i < sizeof(L) / sizeof(L[0]); i++) {
-        if (L[i][0][0]) { dr_text_r(132, y, L[i][0], 1, INK, 1.f); dr_text(146, y, L[i][1], 1, DIM, 1.f); }
+        const char *txt = L[i][1];
+        if (!strcmp(L[i][0], "A")) txt = u->rec_wait ? "ARM IT, THEN PLAY: IT RECORDS. A AGAIN: TAKE DONE" : "RECORD ON IT. A AGAIN: STOP RECORDING";
+        if (L[i][0][0]) { dr_text_r(132, y, L[i][0], 1, INK, 1.f); dr_text(146, y, txt, 1, DIM, 1.f); }
         y += i < 2 ? 16 : 18;
     }
     dr_text_c(SCR_W / 2, y + 12, "TAPES SAVE THEMSELVES. ERASED TAPES GO TO THE ERASED FOLDER.", 1, DIM, 1.f);
@@ -1090,11 +1093,12 @@ void view_pocket(uint32_t *fb, const UiState *u)
     dr_target(fb);
     dr_blend(0, 0, SCR_W, SCR_H, cc(0, 0, 0), 1.f);
     const EngineView *e = &u->ev;
-    char b[48], tm[16];
+    char b[72], tm[16];
     fmt_time(e->pos / (e->rate > 0 ? e->rate : 48000), tm, sizeof(tm), 0);
     if (e->rec_track >= 0) snprintf(b, sizeof(b), "RECORDING TRACK %d  %s", e->rec_track + 1, tm);
+    else if (e->armed >= 0) snprintf(b, sizeof(b), "ARMED: TRACK %d WAITS FOR SOUND  %s", e->armed + 1, tm);
     else snprintf(b, sizeof(b), "%s  %s", e->playing ? "PLAYING" : "STOPPED", tm);
-    dr_text_c(SCR_W / 2, SCR_H / 2 - 10, b, 1, e->rec_track >= 0 ? RED : DIM, .7f);
+    dr_text_c(SCR_W / 2, SCR_H / 2 - 10, b, 1, e->rec_track >= 0 || e->armed >= 0 ? RED : DIM, .7f);
     if (u->outrec) dr_text_c(SCR_W / 2, SCR_H / 2 + 4, "TAPING WHAT YOU HEAR", 1, RED, .6f);
     dr_text_c(SCR_W / 2, SCR_H - 24, "POCKET MODE: HOLD L1 + R1 TO WAKE", 1, FAINT, 1.f);
 }

@@ -31,6 +31,17 @@ static int full;
 /* recording */
 static int rec_trk = -1;
 static long rec_tail;               /* after punching out, still catching what was played */
+/* arming: a track waits for the first sound, then the take starts by itself */
+static int arm_trk = -1;
+static float arm_th = 0.01f;        /* how loud the first sound has to be (on the IN meter) */
+static int trig_take;               /* the take now was started by a sound */
+static long take_from = -1;         /* where that take began on the tape (its pre-roll included) */
+static long return_to = -1;         /* when the stop lands, go back here */
+static long sil_max, sil_n;         /* stop after this much silence (0: never) */
+static int sil_ends;                /* how many takes have ended that way */
+#define PRE_N 4096                  /* the moments just before the sound, so its attack isn't cut */
+static float pre[PRE_N];
+static unsigned pre_w;
 static int rec_mode = MODE_REPLACE;
 static float add_keep = 1.f;
 static long latency = 1200;
@@ -291,7 +302,53 @@ static void write_take(long w, float in)
     dirty |= 1u << t;
 }
 
-static void end_take(void) { rec_trk = -1; rec_tail = 0; }
+static void end_take(void) { rec_trk = -1; rec_tail = 0; trig_take = 0; sil_n = 0; }
+
+static void begin_take(int t);
+static inline long pre_len(void) { long p = RATE / 50; return p > PRE_N ? PRE_N : p; }
+
+/* the first sound on an armed track: the take starts here, with the moments just before it */
+static void trigger(void)
+{
+    int t = arm_trk;
+    long P = pre_len(), lo = loop_on ? loop_in : 0;
+    arm_trk = -1;
+    begin_take(t);
+    trig_take = 1;
+    long w0;
+    if (!playing && speed == 0.f) {
+        /* from a standstill: nobody was playing along, so the sound lands where the tape stands */
+        long a = (long)pos;
+        w0 = a - P < lo ? lo + P : a;
+        if (loop_on && w0 >= loop_out) w0 = a;
+        pos = (double)(w0 + latency);
+        speed = 1.f; playing = 1;           /* no wind-up: the take is already under way */
+    } else {
+        long p = (long)pos;
+        w0 = p - latency;
+        if (loop_on && w0 < loop_in && p >= loop_in) w0 += loop_out - loop_in;
+    }
+    stop_pending = 0; full = 0;
+    take_from = w0;
+    for (long k = 0; k < P; k++) {
+        long w = w0 - P + k;
+        if (w < lo || w < 0) continue;
+        if (w < take_from) take_from = w;
+        write_take(w, pre[(pre_w - (unsigned)P + (unsigned)k) & (PRE_N - 1)]);
+    }
+}
+
+/* the take is done: catch the last moment, then stop and go back to where it began
+ * (in a loop the tape keeps going round instead, for the next layer) */
+static void finish(void)
+{
+    if (rec_trk < 0) return;
+    if (!trig_take || loop_on) { if (rec_tail == 0) rec_tail = latency > 0 ? latency : 1; return; }
+    if (rec_tail == 0) rec_tail = latency > 0 ? latency : 1;
+    stop_pending = rec_tail + 1;
+    return_to = take_from;
+    shuttle_dir = 0;
+}
 
 /* ---------- the audio thread ---------- */
 
@@ -387,6 +444,10 @@ void engine_process(float *l, float *r, int n)
             } else { lp_l = ol; lp_r = orr; }
         }
 
+        /* an armed track waits for the first sound */
+        if (arm_trk >= 0 && rec_trk < 0 && shuttle_dir == 0 && !bench[arm_trk].on && fabsf(in) > arm_th &&
+            ((!playing && speed == 0.f) || (playing && speed == 1.f))) trigger();
+
         /* recording, only at full speed */
         int writing = rec_trk >= 0 && speed == 1.f && shuttle_dir == 0;
         if (writing) {
@@ -394,8 +455,13 @@ void engine_process(float *l, float *r, int n)
             long w = p - latency;
             if (loop_on && w < loop_in && p >= loop_in) w += loop_out - loop_in;
             write_take(w, in);
+            if (trig_take && sil_max > 0 && rec_tail == 0) {   /* stop after a stretch of silence */
+                sil_n = fabsf(in) < arm_th * 0.5f ? sil_n + 1 : 0;
+                if (sil_n >= sil_max) { finish(); sil_ends++; }
+            }
             if (rec_tail > 0 && --rec_tail == 0) end_take();
         }
+        pre[pre_w++ & (PRE_N - 1)] = in;
 
         /* the input heard through */
         int mon = monitor == MON_ALWAYS || (monitor == MON_RECORDING && rec_trk >= 0 && rec_tail == 0);
@@ -425,7 +491,10 @@ void engine_process(float *l, float *r, int n)
             if (rec_trk >= 0) { end_take(); full = 1; }
             playing = 0; speed = 0.f; shuttle_dir = 0;
         }
-        if (stop_pending > 0 && --stop_pending == 0) { playing = 0; end_take(); }
+        if (stop_pending > 0 && --stop_pending == 0) {
+            playing = 0; end_take();
+            if (return_to >= 0) { pos = (double)return_to; speed = 0.f; return_to = -1; }   /* back to the take's start */
+        }
 
         /* out */
         duck += (duck_target - duck) * 0.003f;
@@ -468,6 +537,7 @@ void engine_play(void)
 void engine_stop(void)
 {
     lock();
+    if (rec_trk >= 0 && trig_take && !loop_on) { finish(); unlock(); return; }
     if (rec_trk >= 0 && rec_tail == 0) { rec_tail = latency > 0 ? latency : 1; stop_pending = rec_tail + 1; }
     else if (rec_trk >= 0) stop_pending = rec_tail + 1;
     else playing = 0;
@@ -480,7 +550,7 @@ static void begin_take(int t)
     u_valid = 1; u_trk = t; u_redo = 0; u_broken = 0;
     u_alo = u_ahi = u_blo = u_bhi = 0;
     u_len = len; u_has_mute = 0; u_has_bench = 0;
-    rec_trk = t; rec_tail = 0;
+    rec_trk = t; rec_tail = 0; trig_take = 0; sil_n = 0; return_to = -1;
 }
 
 void engine_punch(int t)
@@ -490,6 +560,7 @@ void engine_punch(int t)
     if (rec_trk == t && rec_tail == 0) rec_tail = latency > 0 ? latency : 1;   /* punch out, catching the last moment */
     else {
         if (rec_trk >= 0) end_take();
+        arm_trk = -1;
         begin_take(t);
         stop_pending = 0;
         shuttle_dir = 0;
@@ -504,6 +575,7 @@ void engine_shuttle(int dir)
 {
     lock();
     if (dir && rec_trk >= 0) { end_take(); stop_pending = 0; }
+    if (dir) return_to = -1;
     shuttle_dir = dir;
     unlock();
 }
@@ -512,12 +584,23 @@ void engine_locate(double p)
 {
     lock();
     if (rec_trk >= 0) { end_take(); stop_pending = 0; }
+    return_to = -1;
     if (p < 0) p = 0;
     if (p > (double)(CAP - 2)) p = (double)(CAP - 2);
     pos = p;
     if (p == 0) for (int t = 0; t < NTRK; t++) bph[t] = 0;   /* back to the start: every loop lines up again */
     unlock();
 }
+
+void engine_arm(int t)
+{
+    lock();
+    arm_trk = (t >= 0 && t < NTRK && !bench[t].on && cal_state != CAL_RUNNING) ? t : -1;
+    unlock();
+}
+void engine_set_trigger(float db) { lock(); arm_th = powf(10.f, db / 20.f); unlock(); }
+void engine_set_silence_stop(float secs) { lock(); sil_max = secs > 0.f ? (long)(secs * (float)RATE) : 0; unlock(); }
+void engine_finish_take(void) { lock(); finish(); unlock(); }
 
 void engine_loop_mark(void)
 {
@@ -671,6 +754,7 @@ void engine_calibrate(void)
 {
     lock();
     if (rec_trk >= 0) end_take();
+    arm_trk = -1; return_to = -1;
     playing = 0; speed = 0.f; shuttle_dir = 0; stop_pending = 0;
     cal_state = CAL_RUNNING;
     cal_t = 0; cal_clicks = 0; cal_found = 0; cal_waiting = 0; cal_noise = 0.f;
@@ -682,6 +766,9 @@ void engine_view(EngineView *v)
     lock();
     v->playing = playing || speed != 0.f;
     v->rec_track = rec_tail ? -1 : rec_trk;
+    v->armed = arm_trk;
+    v->silence_ends = sil_ends;
+    v->take_from = take_from;
     v->shuttle = shuttle_dir;
     v->pos = pos; v->speed = speed;
     v->len = len; v->cap = CAP; v->rate = RATE;
@@ -737,6 +824,7 @@ void engine_new_tape(void)
 {
     lock();
     end_take();
+    arm_trk = -1; return_to = -1; take_from = -1;
     playing = 0; speed = 0.f; shuttle_dir = 0; stop_pending = 0; pos = 0.0;
     long old = len;
     len = 0; loop_on = 0; loop_stage = 0; loop_in = loop_out = 0; full = 0;
@@ -759,6 +847,7 @@ void engine_loaded(long l)
     if (l > CAP) l = CAP;
     for (int t = 0; t < NTRK; t++) ov_rebuild(t, 0, l);
     lock();
+    arm_trk = -1; return_to = -1; take_from = -1;
     len = l;
     dirty = 0; meta_dirty = 0;
     unlock();

@@ -39,6 +39,8 @@ static int max_minutes = 12;
 static int tab = TAB_DECK, sel = 0, tape_id = 0;
 static float in_gain_db = 0.f, level_db = 0.f, add_keep = 1.f;
 static int monitor = MON_ALWAYS, motor = 1, rec_mode = MODE_REPLACE;
+static int rec_wait = 1;                    /* A arms the track and the first sound starts the take (0: A records straight away) */
+static float trig_db = -40.f, silence_s;    /* how loud that first sound is; stop after this much silence (0: never) */
 static long cal_frames = 0, cal_cushion = 0, trim = 0;   /* the measured round trip, and a nudge */
 static char out_key[96] = "";
 static int seen_guide;
@@ -104,6 +106,9 @@ static void load_state(void)
         else if (!strcmp(k, "monitor")) monitor = atoi(v);
         else if (!strcmp(k, "motor")) motor = atoi(v);
         else if (!strcmp(k, "rec_mode")) rec_mode = atoi(v);
+        else if (!strcmp(k, "rec_wait")) rec_wait = atoi(v) ? 1 : 0;
+        else if (!strcmp(k, "trigger")) trig_db = fminf(-12.f, fmaxf(-60.f, (float)atof(v)));
+        else if (!strcmp(k, "silence")) silence_s = fminf(30.f, fmaxf(0.f, (float)atof(v)));
         else if (!strcmp(k, "cal_frames")) cal_frames = atol(v);
         else if (!strcmp(k, "cal_cushion")) cal_cushion = atol(v);
         else if (!strcmp(k, "trim")) trim = atol(v);
@@ -134,6 +139,7 @@ static void save_state(void)
             tab, sel, tape_id, in_gain_db, level_db, add_keep, monitor, motor, rec_mode, cal_frames, cal_cushion, trim, max_minutes, seen_guide);
     if (out_key[0]) fprintf(f, "output %s\n", out_key);
     fprintf(f, "fx_pre %d\nshelf_sort %d\n", fx_pre, shelf_sort);
+    fprintf(f, "rec_wait %d\ntrigger %.0f\nsilence %.0f\n", rec_wait, trig_db, silence_s);
     for (int i = 0; i < NPEDAL; i++) fprintf(f, "fx%d %d:%.3f:%.3f\n", i + 1, fxp.on[i], fxp.k1[i], fxp.k2[i]);
     fprintf(f, "weather %d\n", wx.on);
     for (int i = 0; i < NWX; i++) fprintf(f, "wx%d %.2f\n", i + 1, wx.amt[i]);
@@ -322,12 +328,15 @@ static void load_pad(void)
 }
 
 /* ---------- setup ---------- */
-enum { S_GAIN, S_MONITOR, S_LATENCY, S_MEASURE, S_KEEP, S_MOTOR, S_OUTPUT, S_LEVEL, S_LONGEST, S_IMPORT, S_POCKET, S_GUIDE, S_QUIT, S_COUNT };
-static const char *SETUP_NAMES[S_COUNT] = { "INPUT GAIN", "HEAR THE INPUT", "LATENCY", "MEASURE LATENCY", "ADD-ON TAKES KEEP",
+enum { S_GAIN, S_MONITOR, S_RECORD, S_TRIGGER, S_SILENCE, S_LATENCY, S_MEASURE, S_KEEP, S_MOTOR, S_OUTPUT, S_LEVEL, S_LONGEST, S_IMPORT, S_POCKET, S_GUIDE, S_QUIT, S_COUNT };
+static const char *SETUP_NAMES[S_COUNT] = { "INPUT GAIN", "HEAR THE INPUT", "A ON THE DECK", "SOUND STARTS A TAKE AT", "STOP AFTER SILENCE", "LATENCY", "MEASURE LATENCY", "ADD-ON TAKES KEEP",
                                             "TAPE MOTOR", "OUTPUT", "LEVEL", "LONGEST TAPE", "BRING IN A WAV", "POCKET MODE", "QUICK GUIDE", "QUIT FERRIC" };
 static const char *SETUP_HELP[S_COUNT] = {
     "HOW LOUD YOUR SYNTH COMES IN. WATCH THE IN METER ON THE DECK: LOUD, BUT NOT RED.",
     "ALWAYS: YOUR SYNTH IS HEARD THROUGH THE BRICK ALL THE TIME. WHILE RECORDING: ONLY DURING A TAKE. OFF: IF YOU HEAR IT ANOTHER WAY (A MIXER).",
+    "ARMS: A GETS THE TRACK READY AND THE TAPE WAITS. PLAY AND IT RECORDS FROM YOUR FIRST NOTE. A OR B ENDS THE TAKE AND THE TAPE GOES BACK TO ITS START, SO B PLAYS IT. RECORDS NOW: A STARTS RECORDING STRAIGHT AWAY.",
+    "HOW LOUD THE FIRST SOUND HAS TO BE TO START AN ARMED TAKE. PLAY QUIETLY AND WATCH THE IN METER BELOW: SET THIS JUST ABOVE THE HISS WHEN NOTHING PLAYS.",
+    "A TAKE STARTED BY A SOUND ENDS BY ITSELF AFTER THIS LONG WITH NOTHING PLAYED. NEVER: ONLY A OR B ENDS IT (BEST FOR SLOW DRONES AND LONG GAPS).",
     "HOW LONG SOUND TAKES TO GO OUT AND COME BACK IN. TAKES ARE MOVED BACK BY THIS MUCH SO THEY LINE UP. LEFT/RIGHT NUDGES IT IF TAKES FEEL EARLY OR LATE.",
     "PATCH A CABLE FROM THE ADAPTER'S OUTPUT TO ITS INPUT, TURN THE VOLUME UP, THEN PRESS A. FERRIC CLICKS SIX TIMES AND LISTENS FOR THEM, SO TAKES LAND EXACTLY IN TIME. ONCE IS ENOUGH.",
     "IN ADD-ON MODE (Y ON THE DECK), EACH PASS OF A LOOP KEEPS THIS MUCH OF WHAT WAS THERE. BELOW 100% THE OLD LAYERS SLOWLY FADE AWAY, LIKE A TAPE DELAY.",
@@ -352,6 +361,9 @@ static void setup_value(int i, char *o, int n)
     switch (i) {
     case S_GAIN: snprintf(o, (size_t)n, "%+.0f DB", in_gain_db); break;
     case S_MONITOR: snprintf(o, (size_t)n, "%s", monitor == MON_ALWAYS ? "ALWAYS" : monitor == MON_RECORDING ? "WHILE RECORDING" : "OFF"); break;
+    case S_RECORD: snprintf(o, (size_t)n, "%s", rec_wait ? "ARMS (WAITS FOR SOUND)" : "RECORDS NOW"); break;
+    case S_TRIGGER: snprintf(o, (size_t)n, "%+.0f DB", trig_db); break;
+    case S_SILENCE: if (silence_s > 0.f) snprintf(o, (size_t)n, "%.0f S", silence_s); else snprintf(o, (size_t)n, "NEVER"); break;
     case S_LATENCY: snprintf(o, (size_t)n, "%.1f MS (%s)", cur_latency * 1000.0 / acfg.rate, latency_guessed ? "GUESSED" : "MEASURED"); break;
     case S_MEASURE: {
         EngineView v; engine_view(&v);
@@ -374,6 +386,15 @@ static void setup_change(int dir)
     switch (setup_row) {
     case S_GAIN: in_gain_db = fminf(24.f, fmaxf(-12.f, in_gain_db + dir)); engine_set_in_gain(in_gain_db); break;
     case S_MONITOR: monitor = (monitor + (dir > 0 ? 1 : 2)) % 3; engine_set_monitor(monitor); break;
+    case S_RECORD: rec_wait = !rec_wait; if (!rec_wait) engine_arm(-1); break;
+    case S_TRIGGER: trig_db = fminf(-12.f, fmaxf(-60.f, trig_db + dir * 2.f)); engine_set_trigger(trig_db); break;
+    case S_SILENCE: {
+        static const float S[] = { 0, 2, 3, 5, 8, 12, 20, 30 };
+        int i = 0, n = (int)(sizeof(S) / sizeof(S[0]));
+        while (i < n - 1 && S[i] < silence_s) i++;
+        i = (i + (dir > 0 ? 1 : n - 1)) % n;
+        silence_s = S[i]; engine_set_silence_stop(silence_s);
+    } break;
     case S_LATENCY: trim += dir * (acfg.rate / 2000); break;   /* half a millisecond */
     case S_KEEP: add_keep = fminf(1.f, fmaxf(0.5f, add_keep + dir * 0.05f)); engine_set_add_keep(add_keep); break;
     case S_MOTOR: motor = !motor; engine_set_motor(motor); break;
@@ -673,7 +694,7 @@ static void repeatable(int b)
             engine_set_pan(sel, p);
         }
     } else if (tab == TAB_SETUP && (b == B_LEFT || b == B_RIGHT) &&
-               (setup_row == S_GAIN || setup_row == S_LATENCY || setup_row == S_KEEP || setup_row == S_LEVEL)) setup_change(b == B_RIGHT ? 1 : -1);
+               (setup_row == S_GAIN || setup_row == S_TRIGGER || setup_row == S_LATENCY || setup_row == S_KEEP || setup_row == S_LEVEL)) setup_change(b == B_RIGHT ? 1 : -1);
 }
 
 static void press(int b)
@@ -728,14 +749,30 @@ static void press(int b)
     switch (tab) {
     case TAB_DECK:
         switch (b) {
-        case B_LEFT: sel = (sel + NTRK - 1) % NTRK; mark(); break;
-        case B_RIGHT: sel = (sel + 1) % NTRK; mark(); break;
+        case B_LEFT: case B_RIGHT:
+            sel = (sel + (b == B_RIGHT ? 1 : NTRK - 1)) % NTRK; mark();
+            if (v.armed >= 0) {   /* the arm goes with the chosen track */
+                if (v.bench_on[sel]) { engine_arm(-1); say("TRACK %d IS ON THE BENCH: NOT ARMED", sel + 1); }
+                else { engine_arm(sel); say("TRACK %d ARMED", sel + 1); }
+            }
+            break;
         case B_UP: case B_DOWN: repeatable(b); break;
         case B_A: {
             AudioStatus as; audio_status(&as);
             if (v.bench_on[sel]) { say("TRACK %d IS ON THE BENCH: PRINT IT OR TAKE IT OFF THERE", sel + 1); break; }
-            if (v.rec_track == sel) say("TRACK %d: TAKE KEPT", sel + 1);
-            else if (!as.in_ok) say("NO INPUT: IS THE USB ADAPTER PLUGGED IN?");
+            if (v.rec_track == sel) {
+                engine_finish_take();
+                say(v.loop_on || !rec_wait ? "TRACK %d: TAKE KEPT" : "TRACK %d: TAKE KEPT. B PLAYS IT BACK", sel + 1);
+                nlog("take done on track %d at %.2f s", sel + 1, v.pos / acfg.rate);
+                break;
+            }
+            if (rec_wait && as.in_ok && v.rec_track < 0) {
+                if (v.armed == sel) { engine_arm(-1); say("TRACK %d NOT ARMED", sel + 1); }
+                else { engine_arm(sel); say("TRACK %d ARMED: PLAY AND IT RECORDS", sel + 1); }
+                nlog("%s track %d", v.armed == sel ? "disarm" : "arm", sel + 1);
+                break;
+            }
+            if (!as.in_ok) say("NO INPUT: IS THE USB ADAPTER PLUGGED IN?");
             else if (v.rec_track < 0) say("RECORDING TRACK %d", sel + 1);
             engine_punch(sel);
             nlog("%s track %d at %.2f s (latency %ld)", v.rec_track == sel ? "punch out" : "punch in", sel + 1, v.pos / acfg.rate, cur_latency);
@@ -1108,6 +1145,7 @@ int main(int argc, char **argv)
     engine_set_lock(audio_lock, audio_unlock);
     engine_set_in_gain(in_gain_db); engine_set_level(level_db); engine_set_add_keep(add_keep);
     engine_set_monitor(monitor); engine_set_motor(motor); engine_set_rec_mode(rec_mode);
+    engine_set_trigger(trig_db); engine_set_silence_stop(silence_s);
     engine_fx_set(&fxp); engine_set_fx_pre(fx_pre);
     store_init();
     if (!(tape_id > 0 && load_tape(tape_id))) new_tape();
@@ -1198,6 +1236,13 @@ int main(int argc, char **argv)
             }
             prev_busy = b;
         }
+        {   /* a take starting at the first sound, or ending after silence */
+            static int was_armed = -1, sil_seen = -1;
+            if (was_armed >= 0 && v.armed < 0 && v.rec_track == was_armed) { say("RECORDING TRACK %d", v.rec_track + 1); nlog("sound started a take on track %d", v.rec_track + 1); }
+            if (sil_seen >= 0 && v.silence_ends != sil_seen) { say("SILENCE: TAKE KEPT. B PLAYS IT BACK"); nlog("silence ended a take"); }
+            sil_seen = v.silence_ends;
+            was_armed = v.armed;
+        }
         { static int was_full; if (v.full && !was_full) nlog("the tape is full"); if (v.full && !was_full) say("THE TAPE IS FULL: SETUP > LONGEST TAPE GIVES MORE ROOM"); was_full = v.full; }
         if (dirty && now - dirty_t > 2.0) save_state();
         if (confirm_what && now - confirm_t > 4.0) confirm_what = C_NONE;
@@ -1235,6 +1280,7 @@ int main(int argc, char **argv)
         u.menu_open = menu_open; u.menu_row = menu_row; u.menu_n = M_COUNT;
         for (int i = 0; i < M_COUNT; i++) u.menu_items[i] = MENU_ITEMS[i];
         u.shelf_sort = shelf_sort; u.previewing = previewing;
+        u.rec_wait = rec_wait; u.trig_db = trig_db;
         if (cal_guard) { u.confirm = v.cal_state == CAL_DONE ? "MEASURED. UNPLUG THE CABLE, THEN PRESS ANY BUTTON" : "UNPLUG THE CABLE IF IT'S IN, THEN PRESS ANY BUTTON"; }
         if (pocket) {   /* dark and slow: a frame twice a second */
             static double next_pocket;

@@ -24,6 +24,9 @@ enum { CAL_IDLE, CAL_RUNNING, CAL_DONE, CAL_FAILED };
 typedef struct {
     int playing;            /* the transport is running (or winding) */
     int rec_track;          /* the track recording now, -1 for none */
+    int armed;              /* the track waiting for the first sound, -1 for none */
+    long take_from;         /* where the last take started by a sound began */
+    int silence_ends;       /* counts takes ended by silence */
     int shuttle;            /* -1 rewinding, 1 winding forward, 0 no */
     double pos;             /* where the tape is, in samples */
     float speed;
@@ -77,6 +80,10 @@ void engine_duck(int down);
 void engine_play(void);
 void engine_stop(void);
 void engine_punch(int trk);         /* start or stop recording on a track (starts the tape if stopped) */
+void engine_arm(int trk);           /* this track waits for the first sound, then records (-1: none) */
+void engine_set_trigger(float db);  /* how loud that first sound has to be */
+void engine_set_silence_stop(float secs);   /* a take started by a sound stops after this much silence (0: never) */
+void engine_finish_take(void);      /* stop recording; a take started by a sound also stops the tape and goes back to its start */
 void engine_shuttle(int dir);       /* hold to wind: -1 back, 1 forward, 0 let go */
 void engine_locate(double pos);
 void engine_loop_mark(void);        /* IN here, then OUT here (loops), then off */

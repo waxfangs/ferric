@@ -26,6 +26,7 @@ static float delay_line[SR];
 static long dl_w;
 static int loopback;        /* output comes back in */
 static int synth_on;        /* the pretend synth plays */
+static long burst_at = -1;  /* the synth starts at exactly this sample (its first note there) */
 static long t_all;
 static int fails;
 
@@ -48,6 +49,7 @@ static void run(double seconds)
             float in = 0.f;
             if (loopback) in += delay_line[(dl_w + i + SR - DELAY) % SR];
             if (synth_on) in += synth(t_all + i);
+            if (burst_at >= 0 && t_all + i >= burst_at) in += synth(t_all + i - burst_at);
             l[i] = r[i] = in;
         }
         engine_process(l, r, BLK);
@@ -106,6 +108,85 @@ static double goertzel(const float *x, long n, double hz)
     double w = 2 * cos(6.283185307 * hz / SR), a = 0, b = 0;
     for (long i = 0; i < n; i++) { double c = x[i] + w * a - b; b = a; a = c; }
     return sqrt(a * a + b * b - w * a * b) / n;
+}
+
+static long first_sound(int t, long from, long to)
+{
+    const int16_t *s = engine_track(t);
+    for (long i = from; i < to; i++) if (abs(s[i]) > 160) return i;
+    return -1;
+}
+
+/* A arms a track: the tape waits, the first note starts the take, and after it the tape goes back */
+static void armed_takes(void)
+{
+    EngineView v;
+    printf("armed takes: the first sound starts them\n");
+    TapeInfo at; store_new(&at);
+    engine_new_tape();
+    engine_set_monitor(MON_OFF); engine_set_motor(1); engine_set_rec_mode(MODE_REPLACE);
+    engine_set_trigger(-40.f); engine_set_silence_stop(0.f);
+    engine_arm(0);
+    run(1.0);
+    engine_view(&v);
+    check(v.armed == 0 && !v.playing && v.rec_track < 0 && v.len == 0, "armed: in silence the tape just waits");
+    burst_at = t_all + 1000;
+    run(0.5);
+    engine_view(&v);
+    check(v.armed < 0 && v.rec_track == 0 && v.playing, "the first note starts the tape and the take");
+    run(2.5);
+    engine_finish_take();
+    run(0.3);
+    burst_at = -1;
+    engine_view(&v);
+    long on = first_sound(0, 0, 2 * SR);
+    printf("  the note landed at %ld, the take began at %ld\n", on, v.take_from);
+    check(on >= SR / 50 - 8 && on <= SR / 50 + 2, "it lands where the tape stood, with its attack (a moment of pre-roll before it)");
+    check(rms(0, SR / 50, SR / 50 + 200) > 0.05, "the start of the note isn't cut");
+    check(!v.playing && v.rec_track < 0 && (long)v.pos == v.take_from && v.take_from == 0, "after the take: stopped, back at its start, so B plays it");
+    engine_undo();
+    check(rms(0, 0, 4 * SR) == 0.0, "X undoes it, pre-roll and all");
+    engine_undo();
+
+    engine_set_silence_stop(1.f);
+    engine_locate(4.0 * SR);
+    engine_arm(1);
+    run(0.3);
+    burst_at = t_all + 300;
+    run(2.0);
+    burst_at = -1;
+    engine_view(&v);
+    int ends = v.silence_ends;
+    check(v.rec_track == 1, "STOP AFTER SILENCE: still recording while it plays");
+    run(1.6);
+    engine_view(&v);
+    check(!v.playing && v.rec_track < 0 && v.silence_ends == ends + 1 && (long)v.pos == v.take_from, "a second of nothing ends it, and the tape goes back");
+    engine_set_silence_stop(0.f);
+
+    /* armed while the tape rolls: the take starts at the first note, in time with the tape */
+    engine_locate(0);
+    engine_play();
+    engine_arm(2);
+    run(0.5);
+    engine_view(&v);
+    long p0 = (long)v.pos;
+    burst_at = t_all + 500;
+    run(1.5);
+    engine_view(&v);
+    check(v.rec_track == 2, "armed while playing: the first note punches in");
+    engine_stop();
+    run(0.3);
+    burst_at = -1;
+    engine_view(&v);
+    long want = p0 + 500 - v.latency;
+    on = first_sound(2, 0, 3 * SR);
+    printf("  played along at %ld, landed at %ld\n", want, on);
+    check(labs(on - want) <= 2, "and lands in time (moved back by the latency, like any overdub)");
+    check(!v.playing && (long)v.pos == v.take_from && v.take_from < on, "B ends it: back at the take's start");
+    engine_arm(1);
+    engine_arm(-1);
+    engine_view(&v);
+    check(v.armed < 0, "A again disarms");
 }
 
 static void bench_and_rack(void)
@@ -484,6 +565,7 @@ int main(int argc, char **argv)
     int n = store_list(list, 8);
     check(n == 2, "two tapes on the shelf");
 
+    armed_takes();
     bench_and_rack();
     weather_tests();
     store_load(back.id, &back);
@@ -493,6 +575,7 @@ int main(int argc, char **argv)
     static uint32_t fb[SCR_W * SCR_H];
     UiState u;
     memset(&u, 0, sizeof(u));
+    u.rec_wait = 1; u.trig_db = -40.f;
     u.t = 1.0; u.tape = &back; u.sel = 2; u.battery = 82; u.out_label = "ADAPTER"; u.in_ok = 1;
     engine_set_mute(0, 0); engine_set_mute(1, 0); engine_set_mute(2, 0); engine_set_mute(3, 1);
     engine_set_vol(1, 0.55f); engine_set_pan(1, -0.6f); engine_set_pan(2, 0.4f); engine_set_solo(2, 0);

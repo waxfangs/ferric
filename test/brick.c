@@ -34,7 +34,8 @@ static int out_on, in_on;
 static float line[SR];      /* what reaches the adapter's input, CABLE samples later */
 static long line_w;
 static int cable;           /* output patched to input */
-static int player;          /* someone playing along with the tape */
+static int player;          /* 1: someone playing along with track 1 as they hear it; 2: playing freely (a first take) */
+static long free_t;
 static float last_out[4096 * 2];
 
 static float synth_at(double tape_pos)
@@ -60,7 +61,13 @@ static void pump_audio(Uint64 us)
         engine_view(&v);
         /* what the player plays now: the tape they are hearing, at full speed */
         static float pl[4096];
-        for (int i = 0; i < n; i++) pl[i] = (player && v.playing && v.speed == 1.f) ? synth_at(v.pos + i) : 0.f;
+        const int16_t *t1 = engine_track(0);
+        for (int i = 0; i < n; i++) {
+            long p = (long)v.pos + i;
+            pl[i] = player == 2 ? synth_at((double)(free_t + i))
+                  : (player == 1 && v.playing && v.speed == 1.f && p >= 0 && p < v.cap) ? (float)t1[p] / 32768.f : 0.f;
+        }
+        if (player == 2) free_t += n;
         /* the input side */
         static float in[4096 * 2];
         for (int i = 0; i < n; i++) {
@@ -148,7 +155,17 @@ static void c_t1(void)
 {
     EngineView v; engine_view(&v);
     check(v.used[0] && rms_track(0, 1.0, 4.0) > 0.05, "track 1 recorded");
-    check(!v.playing, "stopped");
+    check(!v.playing && (long)v.pos == v.take_from && v.take_from >= 0, "A ends the take: stopped and back at its start, so B plays it back");
+}
+static void c_armed(void)
+{
+    EngineView v; engine_view(&v);
+    check(v.armed == 0 && !v.playing && v.rec_track < 0, "A arms track 1: the tape waits for a sound");
+}
+static void c_started(void)
+{
+    EngineView v; engine_view(&v);
+    check(v.rec_track == 0 && v.playing && v.armed < 0, "the first note starts the tape and the take");
 }
 static void c_t1_saved(void) { check(fsize("tapes/tape-0001/t1.wav") > 44 + 4 * SR * 2, "track 1 saved itself to the card"); }
 static void c_t2(void)
@@ -310,9 +327,11 @@ static const Step RUN1[] = {
     { 1.0, K_TAP, L_A, 0, NULL, NULL },
     { 1.3, K_SHOT, 0, 0, "02-empty-deck", NULL },
     { 1.5, K_TAP, L_L2, 0, NULL, NULL },                 /* to SETUP */
-    { 1.7, K_TAP, L_DOWN, 0, NULL, NULL }, { 1.8, K_TAP, L_DOWN, 0, NULL, NULL }, { 1.9, K_TAP, L_DOWN, 0, NULL, NULL },
+    { 1.65, K_TAP, L_DOWN, 0, NULL, NULL }, { 1.75, K_TAP, L_DOWN, 0, NULL, NULL }, { 1.85, K_TAP, L_DOWN, 0, NULL, NULL },
+    { 1.95, K_TAP, L_DOWN, 0, NULL, NULL },
     { 2.0, K_CABLE, 1, 0, NULL, NULL },
-    { 2.2, K_TAP, L_A, 0, NULL, NULL },                  /* measure */
+    { 2.05, K_TAP, L_DOWN, 0, NULL, NULL }, { 2.15, K_TAP, L_DOWN, 0, NULL, NULL },
+    { 2.3, K_TAP, L_A, 0, NULL, NULL },                  /* measure */
     { 3.0, K_SHOT, 0, 0, "03-measuring", NULL },
     { 6.0, K_CHECK, 0, 0, NULL, c_cal },
     { 6.1, K_SHOT, 0, 0, "04-measured", NULL },
@@ -321,16 +340,21 @@ static const Step RUN1[] = {
     { 7.5, K_TAP, L_B, 0, NULL, NULL },                  /* "any button" */
     { 7.8, K_CHECK, 0, 0, NULL, c_guard_off },
     { 8.0, K_TAP, L_MENU, 0, NULL, NULL },               /* back to the deck */
-    { 8.3, K_PLAYER, 1, 0, NULL, NULL },
-    { 8.5, K_TAP, L_A, 0, NULL, NULL },                  /* record track 1 */
+    { 8.5, K_TAP, L_A, 0, NULL, NULL },                  /* arm track 1 */
+    { 8.8, K_CHECK, 0, 0, NULL, c_armed },
+    { 8.9, K_SHOT, 0, 0, "05a-armed", NULL },
+    { 9.0, K_PLAYER, 2, 0, NULL, NULL },                 /* start playing: it records */
+    { 9.4, K_CHECK, 0, 0, NULL, c_started },
     { 11.0, K_SHOT, 0, 0, "05-recording", NULL },
-    { 14.5, K_TAP, L_A, 0, NULL, NULL },
-    { 14.8, K_TAP, L_B, 0, NULL, NULL },
+    { 14.5, K_TAP, L_A, 0, NULL, NULL },                 /* take done */
+    { 14.6, K_PLAYER, 0, 0, NULL, NULL },
     { 15.5, K_CHECK, 0, 0, NULL, c_t1 },
+    { 15.6, K_PLAYER, 1, 0, NULL, NULL },
     { 17.0, K_CHECK, 0, 0, NULL, c_t1_saved },
     { 17.2, K_TAP, L_RIGHT, 0, NULL, NULL },
     { 17.4, K_TAP, L_L1, 0, NULL, NULL },                /* jump to the start */
-    { 17.6, K_TAP, L_A, 0, NULL, NULL },                 /* overdub track 2 */
+    { 17.6, K_TAP, L_A, 0, NULL, NULL },                 /* arm track 2... */
+    { 17.75, K_TAP, L_B, 0, NULL, NULL },                /* ...and play along: it starts at the first note */
     { 23.6, K_TAP, L_B, 0, NULL, NULL },
     { 24.4, K_CHECK, 0, 0, NULL, c_t2 },
     { 24.6, K_TAP, L_L1, 0, NULL, NULL },

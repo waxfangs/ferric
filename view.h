@@ -10,7 +10,7 @@
 enum { TAB_DECK, TAB_BENCH, TAB_FX, TAB_WEATHER, TAB_MIXER, TAB_SHELF, TAB_SETUP, TAB_COUNT };
 extern const char *TAB_NAMES[TAB_COUNT];
 
-#define SETUP_MAX 14
+#define SETUP_MAX 18
 
 typedef struct {
     double t;
@@ -55,6 +55,8 @@ typedef struct {
     const char *menu_items[8];
     int shelf_sort;                     /* 0 newest first, 1 last played first */
     int previewing;                     /* a quick listen is playing */
+    int rec_wait;                       /* A arms (waits for sound) rather than recording now */
+    float trig_db;                      /* how loud the sound that starts an armed take is */
 } UiState;
 
 void view_draw(uint32_t *fb, const UiState *u);
