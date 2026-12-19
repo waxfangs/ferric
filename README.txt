@@ -23,6 +23,8 @@ until you do, so the cable can't howl.
 EVERYWHERE
 B             play / stop
 L2 / R2       change screen: DECK, BENCH, SHELF, SETUP
+Right stick   push left/right: scrub. On the DECK: click to zoom in around the
+              playhead (again: the whole tape), push up/down to zoom in and out.
 Volume +/-    the Brick's own buttons. Through a USB adapter they turn FERRIC's
               volume (SETUP > LEVEL); through the Brick's jack, the system's.
 MENU          what the buttons do, on whichever screen you're on (Left/Right turns

@@ -25,7 +25,7 @@
 #define VERSION "0.5.0"
 
 enum { B_UP, B_DOWN, B_LEFT, B_RIGHT, B_A, B_B, B_X, B_Y,
-       B_L1, B_R1, B_L2, B_R2, B_START, B_SELECT, B_MENU, B_COUNT };
+       B_L1, B_R1, B_L2, B_R2, B_START, B_SELECT, B_MENU, B_R3, B_L3, B_COUNT };   /* R3/L3: clicking a stick */
 
 static volatile int running = 1;
 static void on_signal(int s) { (void)s; running = 0; }
@@ -34,7 +34,7 @@ static void on_signal(int s) { (void)s; running = 0; }
 static AudioConfig acfg = { 48000, 256, "auto", "auto" };
 static char audio_driver[32] = "auto";
 static int nintendo_labels = 1;
-static int raw_btn[B_COUNT] = { -1, -1, -1, -1, 1, 0, 3, 2, 4, 5, -1, -1, 7, 6, 8 };
+static int raw_btn[B_COUNT] = { -1, -1, -1, -1, 1, 0, 3, 2, 4, 5, -1, -1, 7, 6, 8, -1, -1 };
 static int raw_l2_axis = 2, raw_r2_axis = 5;
 static int max_minutes = 12;
 
@@ -92,7 +92,7 @@ static void load_config(void)
         else if (!strcmp(k, "raw_r2_axis")) raw_r2_axis = atoi(v);
         else {
             static const char *RN[B_COUNT] = { "raw_up", "raw_down", "raw_left", "raw_right", "raw_a", "raw_b", "raw_x", "raw_y",
-                                               "raw_l1", "raw_r1", "raw_l2", "raw_r2", "raw_start", "raw_select", "raw_menu" };
+                                               "raw_l1", "raw_r1", "raw_l2", "raw_r2", "raw_start", "raw_select", "raw_menu", "raw_r3", "raw_l3" };
             for (int b = 0; b < B_COUNT; b++) if (!strcmp(k, RN[b])) raw_btn[b] = atoi(v);
         }
     }
@@ -249,9 +249,9 @@ static int load_tape(int id)
 /* ---------- the pad: SDL's mapping, a learned pad.cfg, or raw buttons ---------- */
 enum { SRC_NONE, SRC_BTN, SRC_HAT, SRC_AXIS };
 typedef struct { int type, idx, val, base; } Src;
-enum { P_LX = B_COUNT, P_LY, P_RX, P_RY, P_R3, P_L3, P_COUNT };
+enum { P_LX = B_COUNT, P_LY, P_RX, P_RY, P_COUNT };
 static const char *PNAME[P_COUNT] = { "up","down","left","right","a","b","x","y","l1","r1","l2","r2",
-                                      "start","select","menu","lx","ly","rx","ry","r3","l3" };
+                                      "start","select","menu","r3","l3","lx","ly","rx","ry" };
 static Src pmap[P_COUNT];
 static int pad_learned;
 static int held[B_COUNT];
@@ -618,6 +618,17 @@ static float *pvbuf;
 static int previewing;
 static double a_down_t;
 static int a_on_shelf;
+/* the DECK's zoom: 1 is the whole tape. zoom_t is where it's going, zoom_v what's shown (glides) */
+static float zoom_t = 1.f, zoom_v = 1.f, zoom_last = 4.f;
+static double deck_full_len(const EngineView *v)
+{
+    double f = (double)v->len * 1.08;
+    if (f < v->pos * 1.05) f = v->pos * 1.05;
+    if (f < (double)v->rate * 12) f = (double)v->rate * 12;
+    return f;
+}
+float ferric_zoom(void) { return zoom_t; }   /* for the tests */
+static float zoom_max(void) { EngineView v; engine_view(&v); return fmaxf(1.f, (float)(deck_full_len(&v) / (0.25 * v.rate))); }   /* down to a quarter second across */
 /* Y on the deck: tap mutes the chosen track, hold hears it alone (till let go) */
 static int y_on_deck, y_alone = -1;
 static void alone_off(void) { if (y_alone >= 0) { engine_set_solo(y_alone, 0); y_alone = -1; } }
@@ -866,6 +877,10 @@ static void tab_press(int b, double now)
             else say("%s %s ON TRACK %d", v.undo_is_redo ? "REDONE:" : "UNDONE:", v.undo_what, v.undo_track + 1);
             break;
         case B_Y: y_on_deck = 1; break;   /* tap: mute, hold: alone (see held_buttons and release) */
+        case B_R3:   /* click the right stick: zoom in around the playhead, again: the whole tape */
+            if (zoom_t > 1.05f) { zoom_t = 1.f; say("THE WHOLE TAPE"); }
+            else { zoom_t = fminf(zoom_last, zoom_max()); say("ZOOM %.0fX: RIGHT STICK UP/DOWN ZOOMS", zoom_t); }
+            break;
         case B_START:
             engine_loop_mark();
             engine_view(&v);
@@ -1136,6 +1151,24 @@ static void sticks(double dt)
         else if (scrubbing) { engine_scrub(0.f); scrubbing = 0; }
     } else scrubbing = 0;
 
+    /* the right stick up/down zooms the DECK (in log steps, so it feels even) */
+    float ry = -stick[3];
+    if (fabsf(ry) < 0.3f || quiet || tab != TAB_DECK) ry = 0.f;
+    else ry = (ry > 0.f ? 1.f : -1.f) * (fabsf(ry) - 0.3f) / 0.7f;
+    if (ry != 0.f) {
+        zoom_t *= expf(ry * (float)dt * 3.f);
+        float zm = zoom_max();
+        if (zoom_t > zm) zoom_t = zm;
+        if (zoom_t < 1.f) zoom_t = 1.f;
+        if (zoom_t > 1.5f) zoom_last = zoom_t;
+    }
+    {
+        float k = (float)(dt * 12.0); if (k > 1.f) k = 1.f;
+        float lv = logf(zoom_v) + (logf(zoom_t) - logf(zoom_v)) * k;
+        zoom_v = expf(lv);
+        if (fabsf(zoom_v - zoom_t) < 0.002f * zoom_t) zoom_v = zoom_t;
+    }
+
     float ly = -stick[1];   /* up is higher */
     /* some devices also report the d-pad as the left stick: while Up/Down is held, no bend */
     if (fabsf(ly) < 0.2f || quiet || tab != TAB_BENCH || held[B_UP] || held[B_DOWN]) ly = 0.f;
@@ -1188,6 +1221,8 @@ static int pad_btn(int sdl_b)
     case SDL_CONTROLLER_BUTTON_START: return B_START;
     case SDL_CONTROLLER_BUTTON_BACK: return B_SELECT;
     case SDL_CONTROLLER_BUTTON_GUIDE: return B_MENU;
+    case SDL_CONTROLLER_BUTTON_RIGHTSTICK: return B_R3;
+    case SDL_CONTROLLER_BUTTON_LEFTSTICK: return B_L3;
     }
     return -1;
 }
@@ -1474,6 +1509,7 @@ int main(int argc, char **argv)
         u.rec_wait = rec_wait; u.trig_db = trig_db;
         u.guide_page = guide_page; u.pair_in = pair_in; u.bpm = bpm;
         u.zero_pos = zero_pos;
+        u.zoom = zoom_v;
         u.dmenu_open = dmenu_open; u.dmenu_row = dmenu_row; u.dmenu_n = D_COUNT;
         if (dmenu_open) dmenu_labels();
         for (int i = 0; i < D_COUNT; i++) u.dmenu_items[i] = dmenu_items[i];

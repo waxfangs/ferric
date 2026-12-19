@@ -151,7 +151,8 @@ static long lag_between(int a, int b)
 }
 
 /* ---------- the script ---------- */
-enum { L_UP, L_DOWN, L_LEFT, L_RIGHT, L_A, L_B, L_X, L_Y, L_L1, L_R1, L_L2, L_R2, L_START, L_SELECT, L_MENU };
+enum { L_UP, L_DOWN, L_LEFT, L_RIGHT, L_A, L_B, L_X, L_Y, L_L1, L_R1, L_L2, L_R2, L_START, L_SELECT, L_MENU, L_R3 };
+float ferric_zoom(void);
 enum { K_TAP, K_HOLD, K_SHOT, K_CABLE, K_PLAYER, K_CHECK, K_QUIT, K_SAY, K_TABS, K_UNTIL, K_STICK };   /* K_STICK: axis arg to secs (-1..1) */   /* K_UNTIL: wait here (frames keep coming) till ready() */   /* K_TABS: arg taps of R2 */
 typedef struct { double t; int kind; int arg; double secs; const char *name; void (*fn)(void); int (*ready)(void); } Step;
 
@@ -379,6 +380,10 @@ static void c_dpad_nobend(void)
     for (int t = 0; t < NTRK; t++) m = fmaxf(m, fabsf(v.bend[t]));
     check(m < .01f, "BENCH, d-pad Up held (and reported as the left stick too): no bend");
 }
+static float z_was;
+static void c_zoomed(void) { z_was = ferric_zoom(); check(z_was > 1.5f, "DECK: clicking the right stick zooms in"); }
+static void c_zoomed_more(void) { check(ferric_zoom() > z_was * 1.3f, "right stick up zooms further in"); }
+static void c_unzoomed(void) { check(ferric_zoom() == 1.f, "clicking it again: the whole tape"); }
 static int count_of(const int *a) { int n = 0; for (int t = 0; t < NTRK; t++) n += a[t] != 0; return n; }
 static void c_y_muted(void) { EngineView v; engine_view(&v); check(count_of(v.mute) == 1, "Y on the deck: the chosen track is muted"); }
 static void c_y_unmuted(void) { EngineView v; engine_view(&v); check(count_of(v.mute) == 0, "Y again: it's back on"); }
@@ -665,6 +670,13 @@ static const Step RUN1[] = {
     { 63.5, K_HOLD, L_Y, 1.0, NULL, NULL },              /* hold: that track alone */
     { 64.2, K_CHECK, 0, 0, NULL, c_y_alone },
     { 64.8, K_CHECK, 0, 0, NULL, c_y_all },
+    { 65.0, K_TAP, L_R3, 0, NULL, NULL },                /* click the right stick: zoom in */
+    { 65.3, K_CHECK, 0, 0, NULL, c_zoomed },
+    { 65.4, K_STICK, SDL_CONTROLLER_AXIS_RIGHTY, -1.0, NULL, NULL },   /* up: further in */
+    { 65.9, K_STICK, SDL_CONTROLLER_AXIS_RIGHTY, 0, NULL, NULL },
+    { 66.0, K_CHECK, 0, 0, NULL, c_zoomed_more },
+    { 66.1, K_TAP, L_R3, 0, NULL, NULL },                /* again: the whole tape */
+    { 66.4, K_CHECK, 0, 0, NULL, c_unzoomed },
     { 76.6, K_TAP, L_DOWN, 0, NULL, NULL }, { 76.8, K_TAP, L_DOWN, 0, NULL, NULL },   /* track 4 */
     { 76.95, K_TAP, L_L1, 0, NULL, NULL }, { 77.1, K_TAP, L_L1, 0, NULL, NULL },   /* back to the start */
     { 77.2, K_TABS, 3, 0, NULL, NULL },                  /* SETUP */
@@ -842,7 +854,8 @@ static void button(int logical, int down, double t)
         static const int M[] = { SDL_CONTROLLER_BUTTON_DPAD_UP, SDL_CONTROLLER_BUTTON_DPAD_DOWN, SDL_CONTROLLER_BUTTON_DPAD_LEFT,
             SDL_CONTROLLER_BUTTON_DPAD_RIGHT, SDL_CONTROLLER_BUTTON_B /* A, Nintendo labels */, SDL_CONTROLLER_BUTTON_A,
             SDL_CONTROLLER_BUTTON_Y, SDL_CONTROLLER_BUTTON_X, SDL_CONTROLLER_BUTTON_LEFTSHOULDER,
-            SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, 0, 0, SDL_CONTROLLER_BUTTON_START, SDL_CONTROLLER_BUTTON_BACK, SDL_CONTROLLER_BUTTON_GUIDE };
+            SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, 0, 0, SDL_CONTROLLER_BUTTON_START, SDL_CONTROLLER_BUTTON_BACK, SDL_CONTROLLER_BUTTON_GUIDE,
+            SDL_CONTROLLER_BUTTON_RIGHTSTICK };
         e.type = down ? SDL_CONTROLLERBUTTONDOWN : SDL_CONTROLLERBUTTONUP;
         e.cbutton.button = (Uint8)M[logical];
     }

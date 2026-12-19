@@ -586,6 +586,9 @@ int main(int argc, char **argv)
     engine_punch(2);
     run(0.6);
     u.tab = TAB_DECK; shot(shots, "1-deck", &u, fb);
+    u.zoom = 6.f; shot(shots, "1c-deck-zoomed", &u, fb);
+    u.zoom = 60.f; shot(shots, "1d-deck-zoomed-close", &u, fb);
+    u.zoom = 1.f;
     engine_punch(2); run(0.1); synth_on = 0;
     {   /* the click's lamp, the zero, two tracks armed */
         engine_stop(); run(0.3);
