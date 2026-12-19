@@ -847,8 +847,58 @@ static const char *trk_name(int t)
 }
 
 /* the deck's TAPE TOOLS (SELECT) */
-enum { D_MUTE, D_ZERO, D_RTZ, D_COPY, D_CUT, D_PASTE, D_CLEAR, D_GUIDE, D_COUNT };
+enum { D_MUTE, D_ZERO, D_RTZ, D_COPY, D_CUT, D_PASTE, D_CLEAR, D_WREV, D_WSPD, D_DICE, D_WNORM, D_GUIDE, D_COUNT };
 static char dmenu_items[D_COUNT][48];
+/* the whole tape at once: every track with something on it goes on the bench for the whole length,
+ * so speed and direction change together and it all stays in step. Nothing on the tape is touched. */
+static const float WT_SPEEDS[4] = { 0.f, -12.f, -24.f, 12.f };
+static const char *const WT_SPEED_NAMES[4] = { "1", "1/2", "1/4", "2" };
+static uint32_t dice_rng;
+static unsigned dice_pick(unsigned n)
+{
+    if (!dice_rng) dice_rng = (uint32_t)time(NULL) * 2654435761u | 1u;
+    dice_rng ^= dice_rng << 13; dice_rng ^= dice_rng >> 17; dice_rng ^= dice_rng << 5;
+    return (dice_rng >> 8) % n;
+}
+static int wt_first(const EngineView *v) { for (int t = 0; t < NTRK; t++) if (v->used[t]) return t; return -1; }
+static void wt_state(const EngineView *v, int *rev, int *spd)
+{
+    *rev = 0; *spd = 0;
+    int t = wt_first(v);
+    if (t < 0) return;
+    BenchSet b; engine_bench_get(t, &b);
+    if (!b.on) return;
+    *rev = b.rev == 1;
+    for (int k = 0; k < 4; k++) if (b.semi == WT_SPEEDS[k]) *spd = k;
+}
+static void wt_apply(const EngineView *v, int rev, int spd)
+{
+    for (int t = 0; t < NTRK; t++) {
+        if (!v->used[t]) continue;
+        BenchSet b; memset(&b, 0, sizeof(b));
+        if (rev || spd) { b.on = 1; b.rev = rev; b.in = 0; b.out = v->len; b.semi = WT_SPEEDS[spd]; }
+        engine_bench_set(t, &b);
+    }
+}
+static void dice_roll(const EngineView *v)
+{
+    static const float semis[] = { -24.f, -12.f, -7.f, -5.f, 0.f, 0.f, 5.f, 7.f, 12.f };
+    int any = 0;
+    for (int t = 0; t < NTRK; t++) {
+        if (!v->used[t]) continue;
+        unsigned r = dice_pick(100);
+        BenchSet b; memset(&b, 0, sizeof(b));
+        b.on = 1; b.in = 0; b.out = v->len;
+        b.rev = r < 50 ? 0 : r < 85 ? 1 : 2;
+        b.semi = semis[dice_pick(sizeof(semis) / sizeof(semis[0]))];
+        if (b.rev == 0 && b.semi == 0.f) b.rev = 1;   /* the dice always change something */
+        engine_bench_set(t, &b);
+        any = 1;
+    }
+    if (!any) say("RECORD SOMETHING FIRST: THE DICE NEED A TAPE TO ROLL ON");
+    else say("DICE ROLLED: EVERY TRACK GOT A NEW SPEED AND DIRECTION (ROLL AGAIN, OR BACK TO NORMAL)");
+}
+
 static void dmenu_labels(void)
 {
     EngineView v; engine_view(&v);
@@ -859,6 +909,11 @@ static void dmenu_labels(void)
     snprintf(dmenu_items[D_CUT], 48, "CUT THE LOOP FROM TRACK %d", sel + 1);
     snprintf(dmenu_items[D_PASTE], 48, "PASTE ONTO TRACK %d HERE", sel + 1);
     snprintf(dmenu_items[D_CLEAR], 48, "CLEAR TRACK %d...", sel + 1);
+    int wr, ws; wt_state(&v, &wr, &ws);
+    snprintf(dmenu_items[D_WREV], 48, "WHOLE TAPE: PLAY %s", wr ? "FORWARDS" : "BACKWARDS");
+    snprintf(dmenu_items[D_WSPD], 48, "WHOLE TAPE SPEED: X%s (NEXT)", WT_SPEED_NAMES[ws]);
+    snprintf(dmenu_items[D_DICE], 48, "ROLL THE DICE");
+    snprintf(dmenu_items[D_WNORM], 48, "WHOLE TAPE BACK TO NORMAL");
     snprintf(dmenu_items[D_GUIDE], 48, "WHAT THE BUTTONS DO");
 }
 static void dmenu_do(int m)
@@ -893,6 +948,16 @@ static void dmenu_do(int m)
         if (!v.used[sel]) { say("TRACK %d IS ALREADY EMPTY", sel + 1); break; }
         ask(C_CLEAR, B_A, "CLEAR TRACK %d? A AGAIN (X ON THE DECK UNDOES)", sel + 1);
         break;
+    case D_WREV: case D_WSPD: case D_DICE: case D_WNORM: {
+        if (wt_first(&v) < 0) { say("RECORD SOMETHING FIRST"); break; }
+        if (v.len < acfg.rate / 20) { say("THE TAPE IS TOO SHORT FOR THAT"); break; }
+        int wr, ws; wt_state(&v, &wr, &ws);
+        if (m == D_WREV) { wr = !wr; wt_apply(&v, wr, ws); say(wr ? "THE WHOLE TAPE PLAYS BACKWARDS (NOTHING ON IT IS CHANGED)" : "THE WHOLE TAPE PLAYS FORWARDS"); }
+        else if (m == D_WSPD) { ws = (ws + 1) % 4; wt_apply(&v, wr, ws); say("THE WHOLE TAPE AT SPEED X%s", WT_SPEED_NAMES[ws]); }
+        else if (m == D_DICE) dice_roll(&v);
+        else { wt_apply(&v, 0, 0); say("THE WHOLE TAPE IS BACK TO NORMAL"); }
+        nlog("whole tape: menu %d", m);
+    } break;
     case D_GUIDE: guide_open = 1; guide_page = 0; break;
     }
 }

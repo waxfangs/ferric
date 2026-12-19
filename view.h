@@ -66,7 +66,7 @@ typedef struct {
     int mix_knob;                       /* the MIXER knob Y turns: 0 PAN, 1 HIGH, 2 LOW */
     double zero_pos;                    /* the counter's zero, -1: none */
     int dmenu_open, dmenu_row, dmenu_n; /* the deck's TAPE TOOLS */
-    const char *dmenu_items[8];
+    const char *dmenu_items[16];
     /* SETUP > SEND: the Wi-Fi page */
     int send_open;
     const char *send_url;               /* "" while there's no Wi-Fi */
