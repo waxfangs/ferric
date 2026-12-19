@@ -516,6 +516,7 @@ static const Step RUN5[] = {
     { 18.5, K_TAP, L_DOWN, 0, NULL, NULL, NULL },
     { 18.6, K_TAP, L_DOWN, 0, NULL, NULL, NULL },
     { 18.7, K_TAP, L_DOWN, 0, NULL, NULL, NULL },
+    { 18.8, K_TAP, L_DOWN, 0, NULL, NULL, NULL },
     { 19.6, K_TAP, L_A, 0, NULL, NULL, NULL },
     { 19.8, K_CHECK, 0, 0, NULL, c_r_off, NULL },
     { 19.85, K_SHOT, 0, 0, "57-send-receive-off", NULL, NULL },
@@ -547,8 +548,8 @@ static const Step RUN1[] = {
     { 1.6, K_TAP, L_DOWN, 0, NULL, NULL }, { 1.7, K_TAP, L_DOWN, 0, NULL, NULL }, { 1.8, K_TAP, L_DOWN, 0, NULL, NULL },
     { 1.9, K_TAP, L_DOWN, 0, NULL, NULL },
     { 2.0, K_CABLE, 1, 0, NULL, NULL },
-    { 2.05, K_TAP, L_DOWN, 0, NULL, NULL }, { 2.15, K_TAP, L_DOWN, 0, NULL, NULL },
-    { 2.6, K_TAP, L_A, 0, NULL, NULL },                  /* measure (the ninth row) */
+    { 2.05, K_TAP, L_DOWN, 0, NULL, NULL }, { 2.15, K_TAP, L_DOWN, 0, NULL, NULL }, { 2.25, K_TAP, L_DOWN, 0, NULL, NULL },
+    { 2.6, K_TAP, L_A, 0, NULL, NULL },                  /* measure (the tenth row) */
     { 3.0, K_SHOT, 0, 0, "03-measuring", NULL },
     { 6.0, K_CHECK, 0, 0, NULL, c_cal },
     { 6.1, K_SHOT, 0, 0, "04-measured", NULL },

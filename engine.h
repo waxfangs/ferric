@@ -91,6 +91,7 @@ void engine_set_silence_stop(float secs);   /* a take started by a sound stops a
 void engine_finish_take(void);
 void engine_set_pair(int on);       /* left input onto the chosen track, right onto its partner (1+2, 3+4) */
 void engine_set_click(int mode, float bpm);
+void engine_set_grid(int on, long origin);   /* snap on: the click keeps to the beats counted from origin */
 void engine_tidy(void);             /* call every frame: trims the quiet tail of a take silence ended */
 long engine_copy(int trk, long a, long b);
 long engine_cut(int trk, long a, long b);

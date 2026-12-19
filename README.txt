@@ -99,6 +99,9 @@ CLICK         a click in your headphones, never recorded: OFF, WHILE ARMED (it
               counts you in and keeps time through the take) or ALWAYS (whenever
               the tape plays). The DECK shows the tempo while it's on.
 TEMPO         the click's speed, 40-240 BPM.
+SNAP TO THE BEAT  on: loop points (START) and PASTE land on the nearest beat,
+              counted from the zero (or the start of the tape). The ruler shows
+              the beats and the click keeps to them.
 ADVANCED      the rarely needed settings are folded away: A (or Left/Right) shows or
               hides them. A ON THE DECK, STOP AFTER SILENCE and ADD-ON TAKES KEEP
               (how much of the old take stays under an ADD take) are here. So are

@@ -50,6 +50,7 @@ typedef struct {
     int pair_in;                        /* INPUTS: TWO */
     float bpm;
     double zero_pos;                    /* the counter's zero, -1: none */
+    int snap;                           /* SNAP TO THE BEAT: the ruler shows the beats */
     float zoom;                         /* the DECK's zoom: 1 the whole tape (0 counts as 1) */
     int dmenu_open, dmenu_row, dmenu_n; /* the deck's TAPE TOOLS */
     const char *dmenu_items[8];

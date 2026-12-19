@@ -533,6 +533,21 @@ static void deck_ruler(int lx, int lw, int ly, int lanes_h, double v0, double vi
     dr_hline(lx, lx + lw, ly - 4, DIM, 0.35f);
 }
 
+/* SNAP TO THE BEAT: the beats under the ruler, a line down through the tracks at each bar */
+static void deck_beats(int lx, int lw, int ly, int lanes_h, double v0, double view_len, double bl, double origin)
+{
+    double ppb = bl / view_len * lw;   /* pixels per beat */
+    if (ppb * 4 < 5.0) return;         /* too close together to help */
+    long k0 = (long)floor((v0 - origin) / bl), k1 = (long)ceil((v0 + view_len - origin) / bl);
+    for (long k = k0; k <= k1; k++) {
+        int x = lx + (int)lround((origin + k * bl - v0) / view_len * lw);
+        if (x < lx || x > lx + lw) continue;
+        int bar = ((k % 4) + 4) % 4 == 0;
+        if (bar) { dr_vline(x, ly - 3, ly + lanes_h, ACC, 0.18f); dr_vline(x, ly - 3, ly + 1, ACC, 0.9f); }
+        else if (ppb >= 5.0) dr_vline(x, ly - 3, ly - 1, ACC, 0.6f);
+    }
+}
+
 /* zoomed in: a small map of the whole tape, with where you are on it */
 static void deck_minimap(int x, int y, int w, double v0, double vl, double full, double pos, float zoom)
 {
@@ -653,6 +668,7 @@ static void deck(const UiState *u)
 #define XS(smp) (lx + (int)lround(((double)(smp) - v0) / view_len * lw))
 #define ON_LANE(x) ((x) >= lx && (x) <= lx + lw)
     deck_ruler(lx, lw, ly, 4 * lh, v0, view_len, rate);
+    if (u->snap && u->bpm > 0) deck_beats(lx, lw, ly, 4 * lh, v0, view_len, rate * 60.0 / u->bpm, u->zero_pos > 0 ? u->zero_pos : 0);
     if (zoom > 1.05f) deck_minimap(10, ly - 18, lx - 20, v0, view_len, full, e->pos, zoom);
     if (e->loop_stage == 2) {
         int a = XS(e->loop_in), z = XS(e->loop_out);

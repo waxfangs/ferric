@@ -53,6 +53,8 @@ static int click_mode;              /* 0 off, 1 while armed or recording, 2 when
 static float click_bpm = 100.f, click_env, click_ph, click_hz;
 static long click_anchor, click_free, beat_n;
 static int beat_acc;
+static int grid_on;
+static long grid_origin;
 /* the clipboard: a stretch of one track, for pasting anywhere (on any tape) */
 static int16_t *clip;
 static long clip_n;
@@ -319,7 +321,7 @@ static void trigger(void)
         if (loop_on && w0 >= loop_out) w0 = a;
         pos = (double)(w0 + latency);
         speed = 1.f; playing = 1;           /* no wind-up: the take is already under way */
-        if (click_mode) {                   /* the click carries on into the take without a hiccup */
+        if (click_mode && !grid_on) {       /* the click carries on into the take without a hiccup */
             long bl = (long)((float)RATE * 60.f / click_bpm);
             click_anchor = (long)pos - (click_free % bl);
         }
@@ -523,7 +525,10 @@ void engine_process(float *l, float *r, int n)
             long bl = (long)((float)RATE * 60.f / click_bpm);
             if (active && bl > 0) {
                 long ph = -1;
-                if (playing && speed == 1.f && shuttle_dir == 0) ph = (long)pos - click_anchor;
+                if (playing && speed == 1.f && shuttle_dir == 0) {
+                    ph = (long)pos - (grid_on ? grid_origin : click_anchor);
+                    if (grid_on && ph < 0) ph = ((ph % (4 * bl)) + 4 * bl) % (4 * bl);   /* before the zero: the same beats */
+                }
                 else if (!playing && speed == 0.f) ph = click_free++;
                 if (ph >= 0 && ph % bl == 0) {
                     beat_acc = (ph / bl) % 4 == 0;
@@ -647,6 +652,11 @@ void engine_set_silence_stop(float secs) { lock(); sil_max = secs > 0.f ? (long)
 void engine_finish_take(void) { lock(); finish(); unlock(); }
 
 void engine_set_pair(int on) { lock(); if (rec_trk < 0) pair_on = on ? 1 : 0; unlock(); }
+void engine_set_grid(int on, long origin)
+{
+    lock(); grid_on = on; grid_origin = origin < 0 ? 0 : origin; unlock();
+}
+
 void engine_set_click(int mode, float bpm)
 {
     lock();

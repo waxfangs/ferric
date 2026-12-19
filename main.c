@@ -47,6 +47,7 @@ static float trig_db = -40.f, silence_s;
 static int pair_in;                         /* INPUTS: left and right onto two tracks */
 static int click_mode;                       /* 0 off, 1 while armed or recording, 2 whenever it plays */
 static float bpm = 100.f;
+static int snap_on;                            /* SNAP TO THE BEAT */
 static int guide_page;                       /* the guide: one page for each screen */
 static int dmenu_open, dmenu_row;            /* the deck's TAPE TOOLS menu */
 static double zero_pos = -1;                 /* the counter's zero point, -1: none */
@@ -118,6 +119,7 @@ static void load_state(void)
         else if (!strcmp(k, "trigger")) trig_db = fminf(-12.f, fmaxf(-60.f, (float)atof(v)));
         else if (!strcmp(k, "pair")) pair_in = atoi(v) ? 1 : 0;
         else if (!strcmp(k, "click")) click_mode = atoi(v) % 3;
+        else if (!strcmp(k, "snap")) snap_on = atoi(v) ? 1 : 0;
         else if (!strcmp(k, "bpm")) bpm = fminf(240.f, fmaxf(40.f, (float)atof(v)));
         else if (!strcmp(k, "silence")) silence_s = fminf(30.f, fmaxf(0.f, (float)atof(v)));
         else if (!strcmp(k, "cal_frames")) cal_frames = atol(v);
@@ -146,7 +148,7 @@ static void save_state(void)
     if (out_key[0]) fprintf(f, "output %s\n", out_key);
     fprintf(f, "look %d\n", look);
     fprintf(f, "rec_wait %d\ntrigger %.0f\nsilence %.0f\n", rec_wait, trig_db, silence_s);
-    fprintf(f, "pair %d\nclick %d\nbpm %.0f\n", pair_in, click_mode, bpm);
+    fprintf(f, "pair %d\nclick %d\nbpm %.0f\nsnap %d\n", pair_in, click_mode, bpm, snap_on);
     if (fclose(f) == 0) rename("state.txt.tmp", "state.txt");
     dirty = 0;
 }
@@ -431,8 +433,8 @@ static void take_upload(const SendUpload *up)
 }
 
 /* ---------- setup ---------- */
-enum { S_GAIN, S_MONITOR, S_INPUTS, S_RECORD, S_TRIGGER, S_SILENCE, S_CLICK, S_TEMPO, S_LATENCY, S_MEASURE, S_KEEP, S_OUTPUT, S_LEVEL, S_LONGEST, S_IMPORT, S_SEND, S_POCKET, S_LOOK, S_GUIDE, S_QUIT, S_ADVANCED, S_COUNT };
-static const char *SETUP_NAMES[S_COUNT] = { "INPUT GAIN", "HEAR THE INPUT", "INPUTS", "A ON THE DECK", "SOUND STARTS A TAKE AT", "STOP AFTER SILENCE", "CLICK", "TEMPO", "LATENCY", "MEASURE LATENCY", "ADD-ON TAKES KEEP",
+enum { S_GAIN, S_MONITOR, S_INPUTS, S_RECORD, S_TRIGGER, S_SILENCE, S_CLICK, S_TEMPO, S_SNAP, S_LATENCY, S_MEASURE, S_KEEP, S_OUTPUT, S_LEVEL, S_LONGEST, S_IMPORT, S_SEND, S_POCKET, S_LOOK, S_GUIDE, S_QUIT, S_ADVANCED, S_COUNT };
+static const char *SETUP_NAMES[S_COUNT] = { "INPUT GAIN", "HEAR THE INPUT", "INPUTS", "A ON THE DECK", "SOUND STARTS A TAKE AT", "STOP AFTER SILENCE", "CLICK", "TEMPO", "SNAP TO THE BEAT", "LATENCY", "MEASURE LATENCY", "ADD-ON TAKES KEEP",
                                             "OUTPUT", "LEVEL", "LONGEST TAPE", "BRING IN A WAV", "SEND OVER WI-FI", "POCKET MODE", "LOOK", "QUICK GUIDE", "QUIT FERRIC", "ADVANCED" };
 static const char *SETUP_HELP[S_COUNT] = {
     "HOW LOUD YOUR SYNTH COMES IN. WATCH THE IN METER ON THE DECK: LOUD, BUT NOT RED.",
@@ -443,6 +445,7 @@ static const char *SETUP_HELP[S_COUNT] = {
     "A TAKE STARTED BY A SOUND ENDS BY ITSELF AFTER THIS LONG WITH NOTHING PLAYED, AND THE QUIET TAIL IS TRIMMED OFF. NEVER: ONLY A OR B ENDS IT (BEST FOR SLOW DRONES AND LONG GAPS).",
     "A CLICK IN YOUR HEADPHONES TO PLAY TO, NEVER RECORDED. WHILE ARMED: IT COUNTS YOU IN AND KEEPS TIME THROUGH THE TAKE. ALWAYS: WHENEVER THE TAPE PLAYS TOO. THE DECK SHOWS THE TEMPO WHILE IT IS ON.",
     "HOW FAST THE CLICK GOES, IN BEATS A MINUTE. HOLD LEFT/RIGHT TO MOVE QUICKLY.",
+    "ON: LOOP POINTS (START ON THE DECK) AND PASTE LAND ON THE NEAREST BEAT OF THE TEMPO, COUNTED FROM THE ZERO (OR THE START OF THE TAPE). THE DECK'S RULER SHOWS THE BEATS AND THE CLICK KEEPS TO THEM.",
     "HOW LONG SOUND TAKES TO GO OUT AND COME BACK IN. TAKES ARE MOVED BACK BY THIS MUCH SO THEY LINE UP. LEFT/RIGHT NUDGES IT IF TAKES FEEL EARLY OR LATE.",
     "PATCH A CABLE FROM THE ADAPTER'S OUTPUT TO ITS INPUT, TURN THE VOLUME UP, THEN PRESS A. FERRIC CLICKS SIX TIMES AND LISTENS FOR THEM, SO TAKES LAND EXACTLY IN TIME. ONCE IS ENOUGH.",
     "IN ADD-ON MODE (TAPE TOOLS > TAKES), EACH PASS OF A LOOP KEEPS THIS MUCH OF WHAT WAS THERE. BELOW 100% THE OLD LAYERS SLOWLY FADE AWAY, LIKE A TAPE DELAY.",
@@ -460,7 +463,7 @@ static const char *SETUP_HELP[S_COUNT] = {
 static int setup_row = S_INPUTS, setup_pos;   /* setup_row: which setting; setup_pos: where it sits on the screen */
 /* grouped: recording, timing, the tape, the sound out, FERRIC itself */
 static const int SETUP_ORDER[S_COUNT] = { S_INPUTS, S_GAIN, S_MONITOR, S_TRIGGER,
-                                          S_CLICK, S_TEMPO, S_MEASURE,
+                                          S_CLICK, S_TEMPO, S_SNAP, S_MEASURE,
                                           S_IMPORT, S_SEND,
                                           S_OUTPUT, S_LEVEL,
                                           S_POCKET, S_LOOK, S_GUIDE,
@@ -490,6 +493,7 @@ static void setup_value(int i, char *o, int n)
     case S_INPUTS: snprintf(o, (size_t)n, "%s", pair_in ? "TWO (LEFT + RIGHT)" : "ONE"); break;
     case S_CLICK: snprintf(o, (size_t)n, "%s", click_mode == 1 ? "WHILE ARMED" : click_mode == 2 ? "ALWAYS" : "OFF"); break;
     case S_TEMPO: snprintf(o, (size_t)n, "%.0f BPM", bpm); break;
+    case S_SNAP: snprintf(o, (size_t)n, "%s", snap_on ? "ON" : "OFF"); break;
     case S_RECORD: snprintf(o, (size_t)n, "%s", rec_wait ? "ARMS (WAITS FOR SOUND)" : "RECORDS NOW"); break;
     case S_TRIGGER: snprintf(o, (size_t)n, "%+.0f DB", trig_db); break;
     case S_SILENCE: if (silence_s > 0.f) snprintf(o, (size_t)n, "%.0f S", silence_s); else snprintf(o, (size_t)n, "NEVER"); break;
@@ -524,6 +528,7 @@ static void setup_change(int dir)
     } break;
     case S_CLICK: click_mode = (click_mode + (dir > 0 ? 1 : 2)) % 3; engine_set_click(click_mode, bpm); break;
     case S_TEMPO: bpm = fminf(240.f, fmaxf(40.f, bpm + dir)); engine_set_click(click_mode, bpm); break;
+    case S_SNAP: snap_on = !snap_on; break;
     case S_RECORD: rec_wait = !rec_wait; if (!rec_wait) engine_arm(-1); break;
     case S_TRIGGER: trig_db = fminf(-12.f, fmaxf(-60.f, trig_db + dir * 2.f)); engine_set_trigger(trig_db); break;
     case S_SILENCE: {
@@ -687,6 +692,17 @@ static double menu_t;
 
 static double rate_d(void) { return (double)acfg.rate; }
 
+/* SNAP TO THE BEAT: the beats of the TEMPO, counted from the zero (or the start of the tape) */
+static double beat_len(void) { return rate_d() * 60.0 / bpm; }
+static double snap(double p)
+{
+    if (!snap_on) return p;
+    double o = zero_pos > 0 ? zero_pos : 0, bl = beat_len();
+    double q = o + floor((p - o) / bl + 0.5) * bl;
+    while (q < 0) q += bl;
+    return floor(q + 0.5);
+}
+
 static void jump(int dir)
 {
     EngineView v; engine_view(&v);
@@ -750,7 +766,7 @@ static void dmenu_do(int m)
     } break;
     case D_PASTE: {
         if (!v.clip_len) { say("NOTHING COPIED YET: COPY OR CUT A LOOP FIRST"); break; }
-        long n = engine_paste(sel, (long)v.pos);
+        long n = engine_paste(sel, (long)snap(v.pos));
         if (n == -2) say("TRACK %d IS CHANGED ON THE BENCH: Y THERE MAKES IT NORMAL", sel + 1);
         else if (n > 0) say("PASTED %.1f S %sTRACK %d (X UNDOES)", n / r, rec_mode == MODE_ADD ? "ON TOP OF " : "ONTO ", sel + 1);
         nlog("paste %ld on track %d", n, sel + 1);
@@ -875,6 +891,13 @@ static void tab_press(int b, double now)
             break;
         case B_START:
             engine_loop_mark();
+            engine_view(&v);
+            if (snap_on && v.loop_stage == 1) engine_loop_restore(1, 0, (long)snap((double)v.loop_in), v.loop_out);
+            else if (snap_on && v.loop_stage == 2) {
+                long a = (long)snap((double)v.loop_in), z = (long)snap((double)v.loop_out);
+                if (z <= a) z = a + (long)beat_len();
+                engine_loop_set(1, a, z);
+            }
             engine_view(&v);
             say(v.loop_stage == 1 ? "LOOP IN: START AGAIN AT THE END" : v.loop_stage == 2 ? "LOOPING" : "LOOP OFF");
             break;
@@ -1492,6 +1515,8 @@ int main(int argc, char **argv)
         u.rec_wait = rec_wait; u.trig_db = trig_db;
         u.guide_page = guide_page; u.pair_in = pair_in; u.bpm = bpm;
         u.zero_pos = zero_pos;
+        u.snap = snap_on;
+        engine_set_grid(snap_on, zero_pos > 0 ? (long)zero_pos : 0);
         u.zoom = zoom_v;
         u.dmenu_open = dmenu_open; u.dmenu_row = dmenu_row; u.dmenu_n = D_COUNT;
         if (dmenu_open) dmenu_labels();
