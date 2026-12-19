@@ -191,6 +191,7 @@ static void playback_cb(void *ud, Uint8 *stream, int len)
             r += (unsigned)(avail - target);
             avail = target; fill = target;
             rd_frac = 0; fill_avg = 0;
+            fade_in_left = EDGE;   /* the jump comes in with a short fade, not a click */
             skips++;
         }
         if (priming && fill >= target) {   /* start again exactly on target */

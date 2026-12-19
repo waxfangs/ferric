@@ -47,6 +47,7 @@ static int pair_on, rec_trk2 = -1;
 /* tidying after a take that silence ended: its quiet tail goes back to what was there */
 static int trim_want, trim_ready, trim_t1 = -1, trim_t2 = -1;
 static long trim_a, trim_b, last_w;
+static long take_n;   /* samples written this take: the first few fade the new sound in */
 /* the click: a beat to play to, heard and never recorded */
 static int click_mode;              /* 0 off, 1 while armed or recording, 2 whenever the tape plays */
 static float click_bpm = 100.f, click_env, click_ph, click_hz;
@@ -81,7 +82,7 @@ static float in_gain = 1.f, level = 1.f;
 static float duck = 1.f, duck_target = 1.f;
 
 /* the input: a mono adapter can arrive on one side only */
-static float env_l, env_r;
+static float env_l, env_r, in_w = 0.5f;   /* in_w: how much of the left a mono input takes (glides) */
 
 /* the round-trip measurement */
 static int cal_state = CAL_IDLE;
@@ -236,12 +237,22 @@ static inline void ov_put(int t, long w, float v)
     else if (q > OV[t][b]) OV[t][b] = q;
 }
 
+/* a soft knee above 0.9, like the output, instead of a hard edge that crackles */
+static inline float soft(float v)
+{
+    if (v > 0.9f) v = 0.9f + 0.1f * tanhf((v - 0.9f) * 10.f);
+    else if (v < -0.9f) v = -0.9f + 0.1f * tanhf((v + 0.9f) * 10.f);
+    return v;
+}
+
+#define PUNCH_XF (RATE / 200)   /* 5 ms: a punch in or out crossfades with what was there */
+
 static void put(int t, long w, float in)
 {
-    float v = in;
-    if (rec_mode == MODE_ADD) v += smp(t, w) * add_keep;
-    if (v > 1.f) v = 1.f;
-    if (v < -1.f) v = -1.f;
+    float g = take_n < PUNCH_XF ? (float)(take_n + 1) / (float)(PUNCH_XF + 1) : 1.f;
+    float old = smp(t, w);
+    float keep = rec_mode == MODE_ADD ? add_keep : 0.f;
+    float v = soft(in * g + old * (keep + (1.f - keep) * (1.f - g)));
     T[t][w] = (int16_t)lrintf(v * 32767.f);
     ov_put(t, w, v);
     dirty |= 1u << t;
@@ -255,10 +266,33 @@ static void write_take(long w, float a, float b)
     if (rec_trk2 >= 0) put(rec_trk2, w, b);
     if (w + 1 > len) len = w + 1;
     last_w = w;
+    take_n++;
+}
+
+/* punching out: the last 5 ms glide back to what was on the tape before the take */
+static void punch_out_fade(void)
+{
+    if (take_n <= PUNCH_XF) return;
+    for (long k = 0; k < PUNCH_XF; k++) {
+        long p = last_w - k;
+        if (p < 0) break;
+        if (!(in_seg(p, u_alo, u_ahi) || in_seg(p, u_blo, u_bhi))) continue;
+        float g = (float)k / (float)PUNCH_XF;   /* 0 at the very end: all the old */
+        int16_t *tr[2] = { T[rec_trk], rec_trk2 >= 0 ? T[rec_trk2] : NULL };
+        const int16_t *ub[2] = { UB, UB2 };
+        for (int j = 0; j < 2; j++) {
+            if (!tr[j]) continue;
+            float nw = tr[j][p] / 32767.f, od = ub[j][p] / 32767.f;
+            float v = od + (nw - od) * g;
+            tr[j][p] = (int16_t)lrintf(v * 32767.f);
+            ov_put(j ? rec_trk2 : rec_trk, p, v);
+        }
+    }
 }
 
 static void end_take(void)
 {
+    if (rec_trk >= 0) punch_out_fade();
     if (trim_want && rec_trk >= 0 && last_w + 1 > trim_a) { trim_t1 = rec_trk; trim_t2 = rec_trk2; trim_b = last_w + 1; trim_ready = 1; }
     trim_want = 0;
     rec_trk = -1; rec_trk2 = -1; rec_tail = 0; trig_take = 0; sil_n = 0;
@@ -333,7 +367,11 @@ void engine_process(float *l, float *r, int n)
         env_r = fmaxf(fabsf(ir), env_r * env_k);
         float in, inR = 0.f;
         if (pair_on) { in = il * in_gain; inR = ir * in_gain; }
-        else in = (env_r < 0.05f * env_l ? il : env_l < 0.05f * env_r ? ir : 0.5f * (il + ir)) * in_gain;
+        else {   /* one side, or both: glides between them over ~10 ms, never a jump */
+            float tw = env_r < 0.05f * env_l ? 1.f : env_l < 0.05f * env_r ? 0.f : 0.5f;
+            in_w += (tw - in_w) * (1.f / (0.01f * (float)RATE));
+            in = (il * in_w + ir * (1.f - in_w)) * in_gain;
+        }
         float lvl = pair_on ? fmaxf(fabsf(in), fabsf(inR)) : fabsf(in);
         if (lvl > bin) bin = lvl;
 
@@ -543,6 +581,7 @@ static void begin_take(int t)
     u_alo = u_ahi = u_blo = u_bhi = 0;
     u_len = len; u_has_mute = 0; u_has_bench = 0;
     rec_trk = t; rec_tail = 0; trig_take = 0; sil_n = 0; return_to = -1; trim_want = 0;
+    take_n = 0;
 }
 
 void engine_punch(int t)

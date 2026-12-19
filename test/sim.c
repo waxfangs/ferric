@@ -371,6 +371,23 @@ static void bend_tests(void)
     for (long i = 0; i < 10L * SR; i++) t0[i] = (int16_t)(12000 * sinf(6.2831853f * 1000.f * (float)i / SR));
     engine_loaded(10L * SR);
     for (int k = 1; k < NTRK; k++) engine_set_mute(k, 1);
+    /* punching in and out over what's there (silence in): both ends crossfade, no jump */
+    {
+        engine_locate(2L * SR);
+        engine_punch(0);
+        run_cap(BLK * 40, NULL);
+        engine_punch(0);
+        run_cap(BLK * 40, NULL);
+        engine_stop(); run_cap(BLK * 8, NULL);
+        float worst = 0.f, sine = 0.f;
+        for (long i = SR + 1; i < SR + 200; i++) sine = fmaxf(sine, fabsf((t0[i] - t0[i - 1]) / 32767.f));
+        for (long i = 2L * SR - SR / 10; i < 2L * SR + SR / 2; i++) worst = fmaxf(worst, fabsf((t0[i] - t0[i - 1]) / 32767.f));
+        long quiet = 0; for (long i = 2L * SR + SR / 20; i < 2L * SR + SR / 10; i++) quiet += abs(t0[i]) < 400;
+        printf("  punch over a tone: biggest step %.3f (the tone's own %.3f)\n", worst, sine);
+        check(quiet > SR / 25, "a punch replaces what was there");
+        check(worst < sine * 1.3f, "punching in and out don't click");
+        engine_undo();
+    }
     /* pressing play: full pitch straight away (no motor glide), and no jump (no click) */
     engine_locate(SR + 7.3);
     engine_play();
