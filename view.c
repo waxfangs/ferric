@@ -469,6 +469,48 @@ static void lane_wave_at(int t, int x, int y, int w, int h, double v0, double vi
 }
 static void lane_wave(int t, int x, int y, int w, int h, double view_len, Col c, float a) { lane_wave_at(t, x, y, w, h, 0, view_len, c, a); }
 
+/* each stretch with sound on it gets a soft block behind it, like a clip in a DAW:
+ * you see where a take starts and ends, and lines it up against the other tracks */
+static void lane_clips(int t, int x, int y, int w, int h, double view_len, long len, Col c, float a)
+{
+    int nb, blk;
+    const uint8_t *ov = engine_overview(t, &nb, &blk);
+    long n = len / blk + 2;
+    if (n > nb) n = nb;
+    const long GAP = 8;   /* a pause shorter than this (0.4 s) stays inside one clip */
+    long q = 0;
+    while (q < n) {
+        while (q < n && ov[q] < 3) q++;
+        if (q >= n) break;
+        long b0 = q, last = q;
+        while (q < n && q - last <= GAP) { if (ov[q] >= 3) last = q; q++; }
+        int x0 = x + (int)((double)b0 * blk / view_len * w);
+        int x1 = x + (int)((double)(last + 1) * blk / view_len * w);
+        if (x1 < x0 + 4) x1 = x0 + 4;
+        dr_round(x0, y, x1 - x0, h, 3, c, 0.12f * a);
+        dr_round_line(x0, y, x1 - x0, h, 3, c, 0.55f * a);
+    }
+}
+
+/* the time ruler along the top of the tracks, with faint lines down through them */
+static void deck_ruler(int lx, int lw, int ly, int lanes_h, double view_len, int rate)
+{
+    static const int STEPS[] = { 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800 };
+    double pps = lw / (view_len / rate);   /* pixels per second */
+    int step = STEPS[(sizeof(STEPS) / sizeof(STEPS[0])) - 1];
+    for (size_t i = 0; i < sizeof(STEPS) / sizeof(STEPS[0]); i++) if (STEPS[i] * pps >= 44.0) { step = STEPS[i]; break; }
+    for (int sec = 0; (double)sec * rate < view_len; sec += step) {
+        int x = lx + (int)((double)sec * rate / view_len * lw);
+        char l[16]; snprintf(l, sizeof(l), "%d:%02d", sec / 60, sec % 60);
+        dr_vline(x, ly - 6, ly + lanes_h, DIM, 0.12f);
+        dr_vline(x, ly - 8, ly - 4, DIM, 0.8f);
+        if (x + dr_text_w(l, TXT_M) < lx + lw) dr_text(x + 3, ly - 19, l, TXT_M, DIM, 0.8f);
+        int xh = x + (int)(step * pps / 2);   /* half way: a small tick */
+        if (xh < lx + lw) dr_vline(xh, ly - 6, ly - 4, DIM, 0.5f);
+    }
+    dr_hline(lx, lx + lw, ly - 4, DIM, 0.35f);
+}
+
 static int imin(int a, int b) { return a < b ? a : b; }
 static int imax(int a, int b) { return a > b ? a : b; }
 
@@ -562,10 +604,11 @@ static void deck(const UiState *u)
     else if (u->latency_guessed) txt(rx, 171, "TIP: SETUP > MEASURE LATENCY", SCR_W - 12 - rx, DIM, 1.f);
 
     /* the four tracks along the tape */
-    int ly = 190, lh = 40, lx = 92, lw = SCR_W - lx - 10;
+    int ly = 198, lh = 39, lx = 92, lw = SCR_W - lx - 10;
     double view_len = (double)e->len * 1.08;
     if (view_len < e->pos * 1.05) view_len = e->pos * 1.05;
     if (view_len < rate * 12) view_len = rate * 12;
+    deck_ruler(lx, lw, ly, 4 * lh, view_len, rate);
     if (e->loop_stage == 2) {
         int a = lx + (int)(e->loop_in / view_len * lw), z = lx + (int)(e->loop_out / view_len * lw);
         dr_blend(a, ly - 4, z - a, 4 * lh + 8, ACC, 0.09f);
@@ -598,6 +641,7 @@ static void deck(const UiState *u)
         fader_cap(58, y + 6 + (lh - 12) - fh, 9, 6, sel);
         meter_v(64, y + 6, 4, lh - 12, e->peak[t], TRK[t]);
         dr_blend(lx, y + lh / 2, lw, 1, FAINT, 1.f);
+        lane_clips(t, lx, y + 2, lw, lh - 4, view_len, e->len, audible ? TRK[t] : DIM, audible ? 1.f : 0.4f);
         lane_wave(t, lx, y + 3, lw, lh - 6, view_len, audible ? TRK[t] : DIM, audible ? 0.85f : 0.3f);
     }
     if (e->len == 0 && e->rec_track < 0) {
