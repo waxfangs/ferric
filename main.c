@@ -40,7 +40,14 @@ static int tab = TAB_DECK, sel = 0, tape_id = 0;
 static float in_gain_db = 0.f, level_db = 0.f, add_keep = 1.f;
 static int monitor = MON_ALWAYS, motor = 1, rec_mode = MODE_REPLACE;
 static int rec_wait = 1;                    /* A arms the track and the first sound starts the take (0: A records straight away) */
-static float trig_db = -40.f, silence_s;    /* how loud that first sound is; stop after this much silence (0: never) */
+static float trig_db = -40.f, silence_s;
+static int pair_in;                         /* INPUTS: left and right onto two tracks */
+static int click_mode;                       /* 0 off, 1 while armed or recording, 2 whenever it plays */
+static float bpm = 100.f;
+static int guide_page;                       /* the guide: one page for each screen */
+static int dmenu_open, dmenu_row;            /* the deck's TAPE TOOLS menu */
+static double zero_pos = -1;                 /* the counter's zero point, -1: none */
+static int mix_knob, y_used;                 /* the MIXER's knob that Y + LEFT/RIGHT turns: PAN, HIGH, LOW */    /* how loud that first sound is; stop after this much silence (0: never) */
 static long cal_frames = 0, cal_cushion = 0, trim = 0;   /* the measured round trip, and a nudge */
 static char out_key[96] = "";
 static int seen_guide;
@@ -108,6 +115,9 @@ static void load_state(void)
         else if (!strcmp(k, "rec_mode")) rec_mode = atoi(v);
         else if (!strcmp(k, "rec_wait")) rec_wait = atoi(v) ? 1 : 0;
         else if (!strcmp(k, "trigger")) trig_db = fminf(-12.f, fmaxf(-60.f, (float)atof(v)));
+        else if (!strcmp(k, "pair")) pair_in = atoi(v) ? 1 : 0;
+        else if (!strcmp(k, "click")) click_mode = atoi(v) % 3;
+        else if (!strcmp(k, "bpm")) bpm = fminf(240.f, fmaxf(40.f, (float)atof(v)));
         else if (!strcmp(k, "silence")) silence_s = fminf(30.f, fmaxf(0.f, (float)atof(v)));
         else if (!strcmp(k, "cal_frames")) cal_frames = atol(v);
         else if (!strcmp(k, "cal_cushion")) cal_cushion = atol(v);
@@ -140,6 +150,7 @@ static void save_state(void)
     if (out_key[0]) fprintf(f, "output %s\n", out_key);
     fprintf(f, "fx_pre %d\nshelf_sort %d\n", fx_pre, shelf_sort);
     fprintf(f, "rec_wait %d\ntrigger %.0f\nsilence %.0f\n", rec_wait, trig_db, silence_s);
+    fprintf(f, "pair %d\nclick %d\nbpm %.0f\n", pair_in, click_mode, bpm);
     for (int i = 0; i < NPEDAL; i++) fprintf(f, "fx%d %d:%.3f:%.3f\n", i + 1, fxp.on[i], fxp.k1[i], fxp.k2[i]);
     fprintf(f, "weather %d\n", wx.on);
     for (int i = 0; i < NWX; i++) fprintf(f, "wx%d %.2f\n", i + 1, wx.amt[i]);
@@ -257,6 +268,7 @@ static void wx_set_scene(const Scene *s)
 
 static void new_tape(void)
 {
+    zero_pos = -1;
     drop_if_blank();
     if (cur.id) save_now();
     store_wait();
@@ -271,6 +283,7 @@ static void new_tape(void)
 
 static int load_tape(int id)
 {
+    zero_pos = -1;
     drop_if_blank();
     if (cur.id) save_now();
     store_wait();
@@ -328,15 +341,18 @@ static void load_pad(void)
 }
 
 /* ---------- setup ---------- */
-enum { S_GAIN, S_MONITOR, S_RECORD, S_TRIGGER, S_SILENCE, S_LATENCY, S_MEASURE, S_KEEP, S_MOTOR, S_OUTPUT, S_LEVEL, S_LONGEST, S_IMPORT, S_POCKET, S_GUIDE, S_QUIT, S_COUNT };
-static const char *SETUP_NAMES[S_COUNT] = { "INPUT GAIN", "HEAR THE INPUT", "A ON THE DECK", "SOUND STARTS A TAKE AT", "STOP AFTER SILENCE", "LATENCY", "MEASURE LATENCY", "ADD-ON TAKES KEEP",
+enum { S_GAIN, S_MONITOR, S_INPUTS, S_RECORD, S_TRIGGER, S_SILENCE, S_CLICK, S_TEMPO, S_LATENCY, S_MEASURE, S_KEEP, S_MOTOR, S_OUTPUT, S_LEVEL, S_LONGEST, S_IMPORT, S_POCKET, S_GUIDE, S_QUIT, S_COUNT };
+static const char *SETUP_NAMES[S_COUNT] = { "INPUT GAIN", "HEAR THE INPUT", "INPUTS", "A ON THE DECK", "SOUND STARTS A TAKE AT", "STOP AFTER SILENCE", "CLICK", "TEMPO", "LATENCY", "MEASURE LATENCY", "ADD-ON TAKES KEEP",
                                             "TAPE MOTOR", "OUTPUT", "LEVEL", "LONGEST TAPE", "BRING IN A WAV", "POCKET MODE", "QUICK GUIDE", "QUIT FERRIC" };
 static const char *SETUP_HELP[S_COUNT] = {
     "HOW LOUD YOUR SYNTH COMES IN. WATCH THE IN METER ON THE DECK: LOUD, BUT NOT RED.",
     "ALWAYS: YOUR SYNTH IS HEARD THROUGH THE BRICK ALL THE TIME. WHILE RECORDING: ONLY DURING A TAKE. OFF: IF YOU HEAR IT ANOTHER WAY (A MIXER).",
+    "ONE: YOUR SYNTH GOES ONTO THE TRACK YOU CHOOSE. TWO: LEFT ONTO IT AND RIGHT ONTO ITS PARTNER (1+2 OR 3+4), FOR A STEREO SYNTH OR TWO SOURCES AT ONCE, LIKE THE PORTA ONE.",
     "ARMS: A GETS THE TRACK READY AND THE TAPE WAITS. PLAY AND IT RECORDS FROM YOUR FIRST NOTE. A OR B ENDS THE TAKE AND THE TAPE GOES BACK TO ITS START, SO B PLAYS IT. RECORDS NOW: A STARTS RECORDING STRAIGHT AWAY.",
     "HOW LOUD THE FIRST SOUND HAS TO BE TO START AN ARMED TAKE. PLAY QUIETLY AND WATCH THE IN METER BELOW: SET THIS JUST ABOVE THE HISS WHEN NOTHING PLAYS.",
-    "A TAKE STARTED BY A SOUND ENDS BY ITSELF AFTER THIS LONG WITH NOTHING PLAYED. NEVER: ONLY A OR B ENDS IT (BEST FOR SLOW DRONES AND LONG GAPS).",
+    "A TAKE STARTED BY A SOUND ENDS BY ITSELF AFTER THIS LONG WITH NOTHING PLAYED, AND THE QUIET TAIL IS TRIMMED OFF. NEVER: ONLY A OR B ENDS IT (BEST FOR SLOW DRONES AND LONG GAPS).",
+    "A CLICK IN YOUR HEADPHONES TO PLAY TO, NEVER RECORDED. WHILE ARMED: IT COUNTS YOU IN AND KEEPS TIME THROUGH THE TAKE. ALWAYS: WHENEVER THE TAPE PLAYS TOO. THE BEAT LAMP ON THE DECK FLASHES WITH IT.",
+    "HOW FAST THE CLICK GOES, IN BEATS A MINUTE. HOLD LEFT/RIGHT TO MOVE QUICKLY.",
     "HOW LONG SOUND TAKES TO GO OUT AND COME BACK IN. TAKES ARE MOVED BACK BY THIS MUCH SO THEY LINE UP. LEFT/RIGHT NUDGES IT IF TAKES FEEL EARLY OR LATE.",
     "PATCH A CABLE FROM THE ADAPTER'S OUTPUT TO ITS INPUT, TURN THE VOLUME UP, THEN PRESS A. FERRIC CLICKS SIX TIMES AND LISTENS FOR THEM, SO TAKES LAND EXACTLY IN TIME. ONCE IS ENOUGH.",
     "IN ADD-ON MODE (Y ON THE DECK), EACH PASS OF A LOOP KEEPS THIS MUCH OF WHAT WAS THERE. BELOW 100% THE OLD LAYERS SLOWLY FADE AWAY, LIKE A TAPE DELAY.",
@@ -361,6 +377,9 @@ static void setup_value(int i, char *o, int n)
     switch (i) {
     case S_GAIN: snprintf(o, (size_t)n, "%+.0f DB", in_gain_db); break;
     case S_MONITOR: snprintf(o, (size_t)n, "%s", monitor == MON_ALWAYS ? "ALWAYS" : monitor == MON_RECORDING ? "WHILE RECORDING" : "OFF"); break;
+    case S_INPUTS: snprintf(o, (size_t)n, "%s", pair_in ? "TWO (LEFT + RIGHT)" : "ONE"); break;
+    case S_CLICK: snprintf(o, (size_t)n, "%s", click_mode == 1 ? "WHILE ARMED" : click_mode == 2 ? "ALWAYS" : "OFF"); break;
+    case S_TEMPO: snprintf(o, (size_t)n, "%.0f BPM", bpm); break;
     case S_RECORD: snprintf(o, (size_t)n, "%s", rec_wait ? "ARMS (WAITS FOR SOUND)" : "RECORDS NOW"); break;
     case S_TRIGGER: snprintf(o, (size_t)n, "%+.0f DB", trig_db); break;
     case S_SILENCE: if (silence_s > 0.f) snprintf(o, (size_t)n, "%.0f S", silence_s); else snprintf(o, (size_t)n, "NEVER"); break;
@@ -386,6 +405,13 @@ static void setup_change(int dir)
     switch (setup_row) {
     case S_GAIN: in_gain_db = fminf(24.f, fmaxf(-12.f, in_gain_db + dir)); engine_set_in_gain(in_gain_db); break;
     case S_MONITOR: monitor = (monitor + (dir > 0 ? 1 : 2)) % 3; engine_set_monitor(monitor); break;
+    case S_INPUTS: {
+        EngineView v; engine_view(&v);
+        if (v.rec_track >= 0) { say("NOT WHILE RECORDING"); break; }
+        pair_in = !pair_in; engine_set_pair(pair_in); engine_arm(-1);
+    } break;
+    case S_CLICK: click_mode = (click_mode + (dir > 0 ? 1 : 2)) % 3; engine_set_click(click_mode, bpm); break;
+    case S_TEMPO: bpm = fminf(240.f, fmaxf(40.f, bpm + dir)); engine_set_click(click_mode, bpm); break;
     case S_RECORD: rec_wait = !rec_wait; if (!rec_wait) engine_arm(-1); break;
     case S_TRIGGER: trig_db = fminf(-12.f, fmaxf(-60.f, trig_db + dir * 2.f)); engine_set_trigger(trig_db); break;
     case S_SILENCE: {
@@ -609,8 +635,9 @@ static double rate_d(void) { return (double)acfg.rate; }
 static void jump(int dir)
 {
     EngineView v; engine_view(&v);
-    double marks[4]; int n = 0;
+    double marks[5]; int n = 0;
     marks[n++] = 0;
+    if (zero_pos > 0) marks[n++] = zero_pos;
     if (v.loop_stage >= 1) marks[n++] = (double)v.loop_in;
     if (v.loop_stage == 2) marks[n++] = (double)v.loop_out;
     marks[n++] = (double)v.len;
@@ -621,6 +648,62 @@ static void jump(int dir)
 }
 
 static const char *HANDLES[3] = { "START", "END", "SPLICE" };
+
+/* a track, or the pair it records with when INPUTS is TWO */
+static const char *trk_name(int t)
+{
+    static char b[2][32]; static int k;
+    k ^= 1;
+    if (pair_in) { int a = t < (t ^ 1) ? t : t ^ 1; snprintf(b[k], sizeof(b[k]), "TRACKS %d+%d", a + 1, a + 2); }
+    else snprintf(b[k], sizeof(b[k]), "TRACK %d", t + 1);
+    return b[k];
+}
+
+/* the deck's TAPE TOOLS (SELECT) */
+enum { D_MUTE, D_ZERO, D_RTZ, D_COPY, D_CUT, D_PASTE, D_GUIDE, D_COUNT };
+static char dmenu_items[D_COUNT][48];
+static void dmenu_labels(void)
+{
+    EngineView v; engine_view(&v);
+    snprintf(dmenu_items[D_MUTE], 48, "%s TRACK %d", v.mute[sel] ? "UNMUTE" : "MUTE", sel + 1);
+    snprintf(dmenu_items[D_ZERO], 48, "SET THE ZERO HERE");
+    snprintf(dmenu_items[D_RTZ], 48, "BACK TO THE ZERO");
+    snprintf(dmenu_items[D_COPY], 48, "COPY THE LOOP ON TRACK %d", sel + 1);
+    snprintf(dmenu_items[D_CUT], 48, "CUT THE LOOP FROM TRACK %d", sel + 1);
+    snprintf(dmenu_items[D_PASTE], 48, "PASTE ONTO TRACK %d HERE", sel + 1);
+    snprintf(dmenu_items[D_GUIDE], 48, "WHAT THE BUTTONS DO");
+}
+static void dmenu_do(int m)
+{
+    EngineView v; engine_view(&v);
+    double r = rate_d();
+    switch (m) {
+    case D_MUTE: engine_set_mute(sel, !v.mute[sel]); say("TRACK %d %s", sel + 1, v.mute[sel] ? "ON" : "MUTED"); break;
+    case D_ZERO: zero_pos = v.pos; say("ZERO AT %d:%04.1f. L1 JUMPS BACK TO IT", (int)(v.pos / r) / 60, fmod(v.pos / r, 60.0)); break;
+    case D_RTZ:
+        if (zero_pos < 0) { say("NO ZERO YET: SET THE ZERO HERE FIRST"); break; }
+        engine_locate(zero_pos); say("BACK TO THE ZERO");
+        break;
+    case D_COPY: case D_CUT: {
+        if (v.loop_stage != 2) { say("SET A LOOP FIRST (START, THEN START AGAIN): IT MARKS WHAT TO %s", m == D_COPY ? "COPY" : "CUT"); break; }
+        if (!v.used[sel]) { say("TRACK %d IS EMPTY", sel + 1); break; }
+        long n = m == D_COPY ? engine_copy(sel, v.loop_in, v.loop_out) : engine_cut(sel, v.loop_in, v.loop_out);
+        if (n == -2) say("TRACK %d IS ON THE BENCH: TAKE IT OFF FIRST", sel + 1);
+        else if (n <= 0) say("NOTHING THERE TO %s", m == D_COPY ? "COPY" : "CUT");
+        else if (m == D_COPY) say("COPIED %.1f S OF TRACK %d: PASTE IT ANYWHERE, ON ANY TAPE", n / r, sel + 1);
+        else say("CUT %.1f S FROM TRACK %d (X UNDOES)", n / r, sel + 1);
+        nlog("%s %ld on track %d", m == D_COPY ? "copy" : "cut", n, sel + 1);
+    } break;
+    case D_PASTE: {
+        if (!v.clip_len) { say("NOTHING COPIED YET: COPY OR CUT A LOOP FIRST"); break; }
+        long n = engine_paste(sel, (long)v.pos);
+        if (n == -2) say("TRACK %d IS ON THE BENCH: TAKE IT OFF FIRST", sel + 1);
+        else if (n > 0) say("PASTED %.1f S %sTRACK %d (X UNDOES)", n / r, rec_mode == MODE_ADD ? "ON TOP OF " : "ONTO ", sel + 1);
+        nlog("paste %ld on track %d", n, sel + 1);
+    } break;
+    case D_GUIDE: guide_open = 1; guide_page = 0; break;
+    }
+}
 
 static void fx_changed(void) { engine_fx_set(&fxp); mark(); }
 
@@ -689,12 +772,21 @@ static void repeatable(int b)
             }
         }
         if (tab == TAB_MIXER && held[B_Y] && (b == B_LEFT || b == B_RIGHT)) {
-            float p = v.pan[sel] + (b == B_RIGHT ? 0.05f : -0.05f);
-            if (fabsf(p) < 0.026f) p = 0.f;
-            engine_set_pan(sel, p);
+            y_used = 1;
+            if (mix_knob == 0) {
+                float p = v.pan[sel] + (b == B_RIGHT ? 0.05f : -0.05f);
+                if (fabsf(p) < 0.026f) p = 0.f;
+                engine_set_pan(sel, p);
+            } else {
+                float lo = v.eq_lo[sel], hi = v.eq_hi[sel], d = b == B_RIGHT ? 1.f : -1.f;
+                if (mix_knob == 1) hi = fminf(12.f, fmaxf(-12.f, hi + d)); else lo = fminf(12.f, fmaxf(-12.f, lo + d));
+                engine_set_eq(sel, lo, hi);
+                say("TRACK %d %s %+.0f DB", sel + 1, mix_knob == 1 ? "HIGH" : "LOW", mix_knob == 1 ? hi : lo);
+                mark();
+            }
         }
     } else if (tab == TAB_SETUP && (b == B_LEFT || b == B_RIGHT) &&
-               (setup_row == S_GAIN || setup_row == S_TRIGGER || setup_row == S_LATENCY || setup_row == S_KEEP || setup_row == S_LEVEL)) setup_change(b == B_RIGHT ? 1 : -1);
+               (setup_row == S_GAIN || setup_row == S_TRIGGER || setup_row == S_TEMPO || setup_row == S_LATENCY || setup_row == S_KEEP || setup_row == S_LEVEL)) setup_change(b == B_RIGHT ? 1 : -1);
 }
 
 static void press(int b)
@@ -714,7 +806,20 @@ static void press(int b)
         else menu_open = 0;
         return;
     }
-    if (guide_open) {   /* any button closes it */
+    if (dmenu_open) {
+        swallow[b] = 1;
+        if (b == B_UP) dmenu_row = (dmenu_row + D_COUNT - 1) % D_COUNT;
+        else if (b == B_DOWN) dmenu_row = (dmenu_row + 1) % D_COUNT;
+        else if (b == B_A) { dmenu_open = 0; dmenu_do(dmenu_row); }
+        else dmenu_open = 0;
+        return;
+    }
+    if (guide_open && (b == B_LEFT || b == B_RIGHT)) {   /* the other screens' pages */
+        guide_page = (guide_page + (b == B_RIGHT ? 1 : GUIDE_PAGES - 1)) % GUIDE_PAGES;
+        swallow[b] = 1;
+        return;
+    }
+    if (guide_open) {   /* any other button closes it */
         guide_open = 0;
         if (!seen_guide) { seen_guide = 1; mark(); }
         swallow[b] = 1;
@@ -752,35 +857,36 @@ static void press(int b)
         case B_LEFT: case B_RIGHT:
             sel = (sel + (b == B_RIGHT ? 1 : NTRK - 1)) % NTRK; mark();
             if (v.armed >= 0) {   /* the arm goes with the chosen track */
-                if (v.bench_on[sel]) { engine_arm(-1); say("TRACK %d IS ON THE BENCH: NOT ARMED", sel + 1); }
-                else { engine_arm(sel); say("TRACK %d ARMED", sel + 1); }
+                if (v.bench_on[sel] || (pair_in && v.bench_on[sel ^ 1])) { engine_arm(-1); say("TRACK %d IS ON THE BENCH: NOT ARMED", sel + 1); }
+                else { engine_arm(sel); say("%s ARMED", trk_name(sel)); }
             }
             break;
         case B_UP: case B_DOWN: repeatable(b); break;
         case B_A: {
             AudioStatus as; audio_status(&as);
-            if (v.bench_on[sel]) { say("TRACK %d IS ON THE BENCH: PRINT IT OR TAKE IT OFF THERE", sel + 1); break; }
-            if (v.rec_track == sel) {
+            if (v.rec_track >= 0 && (v.rec_track == sel || v.rec_track2 == sel)) {
                 engine_finish_take();
-                say(v.loop_on || !rec_wait ? "TRACK %d: TAKE KEPT" : "TRACK %d: TAKE KEPT. B PLAYS IT BACK", sel + 1);
+                say(v.loop_on || !rec_wait ? "%s: TAKE KEPT" : "%s: TAKE KEPT. B PLAYS IT BACK", trk_name(v.rec_track));
                 nlog("take done on track %d at %.2f s", sel + 1, v.pos / acfg.rate);
                 break;
             }
+            if (v.bench_on[sel] || (pair_in && v.bench_on[sel ^ 1])) { say("TRACK %d IS ON THE BENCH: PRINT IT OR TAKE IT OFF THERE", (v.bench_on[sel] ? sel : sel ^ 1) + 1); break; }
             if (rec_wait && as.in_ok && v.rec_track < 0) {
-                if (v.armed == sel) { engine_arm(-1); say("TRACK %d NOT ARMED", sel + 1); }
-                else { engine_arm(sel); say("TRACK %d ARMED: PLAY AND IT RECORDS", sel + 1); }
+                if (v.armed == sel) { engine_arm(-1); say("%s NOT ARMED", trk_name(sel)); }
+                else { engine_arm(sel); say("%s ARMED: PLAY AND IT RECORDS", trk_name(sel)); }
                 nlog("%s track %d", v.armed == sel ? "disarm" : "arm", sel + 1);
                 break;
             }
             if (!as.in_ok) say("NO INPUT: IS THE USB ADAPTER PLUGGED IN?");
-            else if (v.rec_track < 0) say("RECORDING TRACK %d", sel + 1);
+            else if (v.rec_track < 0) say("RECORDING %s", trk_name(sel));
             engine_punch(sel);
             nlog("%s track %d at %.2f s (latency %ld)", v.rec_track == sel ? "punch out" : "punch in", sel + 1, v.pos / acfg.rate, cur_latency);
         } break;
         case B_X:
             if (!v.can_undo) { say("NOTHING TO UNDO YET"); break; }
             engine_undo();
-            say("%s TRACK %d", v.undo_is_redo ? "REDONE:" : "UNDONE:", v.undo_track + 1);
+            if (v.undo_track2 >= 0) say("%s %s ON TRACKS %d+%d", v.undo_is_redo ? "REDONE:" : "UNDONE:", v.undo_what, (v.undo_track < v.undo_track2 ? v.undo_track : v.undo_track2) + 1, (v.undo_track > v.undo_track2 ? v.undo_track : v.undo_track2) + 1);
+            else say("%s %s ON TRACK %d", v.undo_is_redo ? "REDONE:" : "UNDONE:", v.undo_what, v.undo_track + 1);
             break;
         case B_Y:
             rec_mode = rec_mode == MODE_REPLACE ? MODE_ADD : MODE_REPLACE;
@@ -794,7 +900,7 @@ static void press(int b)
             engine_view(&v);
             say(v.loop_stage == 1 ? "LOOP IN: START AGAIN AT THE END" : v.loop_stage == 2 ? "LOOPING" : "LOOP OFF");
             break;
-        case B_SELECT: engine_set_mute(sel, !v.mute[sel]); say("TRACK %d %s", sel + 1, v.mute[sel] ? "ON" : "MUTED"); break;
+        case B_SELECT: dmenu_open = 1; dmenu_row = 0; dmenu_labels(); break;
         default: break;
         }
         break;
@@ -900,11 +1006,13 @@ static void press(int b)
         case B_UP: case B_DOWN: repeatable(b); break;
         case B_A:
             if (held[B_Y]) {
+                y_used = 1;
                 engine_set_fx_send(sel, !v.fx_send[sel]);
                 say(v.fx_send[sel] ? "TRACK %d STAYS DRY (THE RACK DOESN'T HEAR IT)" : "TRACK %d GOES THROUGH THE RACK", sel + 1);
             } else engine_set_mute(sel, !v.mute[sel]);
             break;
         case B_X: engine_set_solo(sel, !v.solo[sel]); break;
+        case B_Y: y_used = 0; break;
         case B_START: ask(C_BOUNCE, B_START, "BOUNCE THE OTHER TRACKS ONTO TRACK %d? START AGAIN", sel + 1); break;
         case B_SELECT:
             if (!v.used[sel]) { say("TRACK %d IS ALREADY EMPTY", sel + 1); break; }
@@ -949,7 +1057,7 @@ static void press(int b)
         case B_LEFT: case B_RIGHT: if (setup_row != S_MEASURE && setup_row != S_GUIDE && setup_row != S_QUIT) setup_change(b == B_RIGHT ? 1 : -1); break;
         case B_A:
             if (setup_row == S_MEASURE) { engine_set_monitor(MON_OFF); engine_calibrate(); say("LISTENING FOR THE CLICKS..."); }
-            if (setup_row == S_GUIDE) guide_open = 1;
+            if (setup_row == S_GUIDE) { guide_open = 1; guide_page = 0; }
             if (setup_row == S_QUIT) ask(C_QUIT, B_A, "CLOSE FERRIC? A AGAIN (YOUR TAPE IS SAVED)");
             if (setup_row == S_POCKET) { pocket = 1; swallow[b] = 1; }
             if (setup_row == S_IMPORT) {
@@ -987,7 +1095,16 @@ static void release(int b)
         if (shuttling) { engine_shuttle(0); shuttling = 0; }
         else if (tab == TAB_DECK || tab == TAB_MIXER) jump(b == B_L1 ? -1 : 1);
     }
-    if (b == B_MENU && menu_t > 0 && clock_now() - menu_t < 1.0) { tab = TAB_DECK; mark(); }
+    if (b == B_Y && tab == TAB_MIXER && !y_used) {   /* a tap of Y: the next knob */
+        static const char *K[3] = { "PAN", "HIGH EQ", "LOW EQ" };
+        mix_knob = (mix_knob + 1) % 3;
+        say("HOLD Y, LEFT/RIGHT TURNS %s", K[mix_knob]);
+    }
+    if (b == B_Y) y_used = 1;
+    if (b == B_MENU && menu_t > 0 && clock_now() - menu_t < 1.0) {
+        if (tab == TAB_DECK) { guide_open = 1; guide_page = 0; }   /* on the deck: what the buttons do */
+        tab = TAB_DECK; mark();
+    }
     if (b == B_MENU) menu_t = 0;
 }
 
@@ -1146,6 +1263,7 @@ int main(int argc, char **argv)
     engine_set_in_gain(in_gain_db); engine_set_level(level_db); engine_set_add_keep(add_keep);
     engine_set_monitor(monitor); engine_set_motor(motor); engine_set_rec_mode(rec_mode);
     engine_set_trigger(trig_db); engine_set_silence_stop(silence_s);
+    engine_set_pair(pair_in); engine_set_click(click_mode, bpm);
     engine_fx_set(&fxp); engine_set_fx_pre(fx_pre);
     store_init();
     if (!(tape_id > 0 && load_tape(tape_id))) new_tape();
@@ -1158,6 +1276,7 @@ int main(int argc, char **argv)
     int last_cal = CAL_IDLE;
     last_save = last;
     while (running) {
+        engine_tidy();
         double now = clock_now();
         double dt = now - last;
         last = now;
@@ -1281,6 +1400,11 @@ int main(int argc, char **argv)
         for (int i = 0; i < M_COUNT; i++) u.menu_items[i] = MENU_ITEMS[i];
         u.shelf_sort = shelf_sort; u.previewing = previewing;
         u.rec_wait = rec_wait; u.trig_db = trig_db;
+        u.guide_page = guide_page; u.pair_in = pair_in; u.bpm = bpm;
+        u.mix_knob = mix_knob; u.zero_pos = zero_pos;
+        u.dmenu_open = dmenu_open; u.dmenu_row = dmenu_row; u.dmenu_n = D_COUNT;
+        if (dmenu_open) dmenu_labels();
+        for (int i = 0; i < D_COUNT; i++) u.dmenu_items[i] = dmenu_items[i];
         if (cal_guard) { u.confirm = v.cal_state == CAL_DONE ? "MEASURED. UNPLUG THE CABLE, THEN PRESS ANY BUTTON" : "UNPLUG THE CABLE IF IT'S IN, THEN PRESS ANY BUTTON"; }
         if (pocket) {   /* dark and slow: a frame twice a second */
             static double next_pocket;

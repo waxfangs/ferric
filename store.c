@@ -65,7 +65,7 @@ static int write_info(const TapeInfo *t)
         for (int i = 0; i < NWX; i++) fprintf(f, "wx%d %.2f\n", i + 1, t->wx_amt[i]);
     }
     for (int k = 0; k < NTRK; k++)
-        fprintf(f, "track%d %.3f %.3f %d %d\n", k + 1, t->vol[k], t->pan[k], t->mute[k], t->solo[k]);
+        fprintf(f, "track%d %.3f %.3f %d %d %.1f %.1f\n", k + 1, t->vol[k], t->pan[k], t->mute[k], t->solo[k], t->eq_lo[k], t->eq_hi[k]);
     for (int k = 0; k < NTRK; k++) {
         const BenchSet *b = &t->bench[k];
         if (b->on || b->out > b->in) fprintf(f, "bench%d %d %d %ld %ld %ld %.2f\n", k + 1, b->on, b->rev, b->in, b->out, b->shift, b->semi);
@@ -112,7 +112,7 @@ static int read_info(int id, TapeInfo *t)
         else if (!strncmp(k, "wx", 2) && k[2] >= '1' && k[2] <= '0' + NWX && !k[3]) t->wx_amt[k[2] - '1'] = (float)atof(v);
         else if (!strncmp(k, "track", 5)) {
             int n = atoi(k + 5) - 1;
-            if (n >= 0 && n < NTRK) sscanf(v, "%f %f %d %d", &t->vol[n], &t->pan[n], &t->mute[n], &t->solo[n]);
+            if (n >= 0 && n < NTRK) { t->eq_lo[n] = t->eq_hi[n] = 0.f; sscanf(v, "%f %f %d %d %f %f", &t->vol[n], &t->pan[n], &t->mute[n], &t->solo[n], &t->eq_lo[n], &t->eq_hi[n]); }
         } else if (!strncmp(k, "bench", 5)) {
             int n = atoi(k + 5) - 1;
             BenchSet *b = n >= 0 && n < NTRK ? &t->bench[n] : NULL;
@@ -285,7 +285,7 @@ int store_load(int id, TapeInfo *t)
     if (t->len > len) len = t->len < v.cap ? t->len : v.cap;   /* silence at the end counts too */
     engine_loaded(len);
     for (int k = 0; k < NTRK; k++) {
-        engine_set_vol(k, t->vol[k]); engine_set_pan(k, t->pan[k]);
+        engine_set_vol(k, t->vol[k]); engine_set_pan(k, t->pan[k]); engine_set_eq(k, t->eq_lo[k], t->eq_hi[k]);
         engine_set_mute(k, t->mute[k]); engine_set_solo(k, t->solo[k]);
     }
     engine_loop_set(t->loop_on, t->loop_in, t->loop_out);
@@ -306,6 +306,7 @@ void store_capture(TapeInfo *t)
     t->used = 0;
     for (int k = 0; k < NTRK; k++) {
         t->vol[k] = v.vol[k]; t->pan[k] = v.pan[k]; t->mute[k] = v.mute[k]; t->solo[k] = v.solo[k];
+        t->eq_lo[k] = v.eq_lo[k]; t->eq_hi[k] = v.eq_hi[k];
         if (v.used[k]) t->used |= 1 << k;
         engine_bench_get(k, &t->bench[k]);
     }

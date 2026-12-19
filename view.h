@@ -10,7 +10,8 @@
 enum { TAB_DECK, TAB_BENCH, TAB_FX, TAB_WEATHER, TAB_MIXER, TAB_SHELF, TAB_SETUP, TAB_COUNT };
 extern const char *TAB_NAMES[TAB_COUNT];
 
-#define SETUP_MAX 18
+#define SETUP_MAX 24
+#define GUIDE_PAGES 6
 
 typedef struct {
     double t;
@@ -57,6 +58,13 @@ typedef struct {
     int previewing;                     /* a quick listen is playing */
     int rec_wait;                       /* A arms (waits for sound) rather than recording now */
     float trig_db;                      /* how loud the sound that starts an armed take is */
+    int guide_page;                     /* 0 DECK, 1 BENCH, 2 FX, 3 WEATHER, 4 MIXER, 5 SHELF */
+    int pair_in;                        /* INPUTS: TWO */
+    float bpm;
+    int mix_knob;                       /* the MIXER knob Y turns: 0 PAN, 1 HIGH, 2 LOW */
+    double zero_pos;                    /* the counter's zero, -1: none */
+    int dmenu_open, dmenu_row, dmenu_n; /* the deck's TAPE TOOLS */
+    const char *dmenu_items[8];
 } UiState;
 
 void view_draw(uint32_t *fb, const UiState *u);

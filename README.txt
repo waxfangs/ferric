@@ -22,7 +22,8 @@ until you do, so the cable can't howl.
 EVERYWHERE
 B             play / stop
 L2 / R2       change screen: DECK, BENCH, FX, WEATHER, MIXER, SHELF, SETUP
-MENU          back to the DECK (hold to quit; your tape is saved)
+MENU          back to the DECK. On the DECK: what the buttons do, a page for each
+              screen (Left/Right turns the pages). Hold to quit; your tape is saved.
 To close FERRIC: SETUP > QUIT FERRIC, press A twice (or hold MENU).
 
 DECK
@@ -33,12 +34,20 @@ A             arm that track: the tape waits. Play, and it records from your fir
               so B plays it back. (Armed with the tape playing, your first note
               punches in, in time.) A again before playing: not armed.
               In a loop, A ends the take and it keeps going round for the next layer.
-X             undo the last take (again to redo)
+X             undo the last thing: a take, a paste, a bounce... (again to redo)
 Y             takes REPLACE what was there, or ADD on top (sound on sound)
 START         loop: press at the start, press at the end, it loops. Again: loop off.
               You can keep recording while it loops, and add layers with Y.
-SELECT        mute that track
-L1 / R1       tap: jump back / forward (start, loop points, end of tape)
+SELECT        TAPE TOOLS:
+                MUTE the track
+                SET THE ZERO HERE / BACK TO THE ZERO (like the counter's zero
+                  return; L1 stops at the zero too)
+                COPY / CUT THE LOOP: the stretch between the loop points, on the
+                  chosen track. PASTE ONTO TRACK n HERE lays it from where the
+                  tape is, on any track or any tape (on top, when takes ADD ON).
+                  X undoes a cut or a paste.
+                WHAT THE BUTTONS DO
+L1 / R1       tap: jump back / forward (start, zero, loop points, end of tape)
               hold: rewind / wind forward
 
 BENCH  (tape-loop edits on the track chosen on the DECK)
@@ -82,7 +91,9 @@ The drift rides on top of your settings and is never saved into them.
 Mixdowns include the dropouts and wear, not the drift.
 
 MIXER
-Up / Down     level      Hold Y + Left / Right   pan
+Up / Down     level
+Tap Y         choose a knob: PAN, HIGH EQ (10 kHz), LOW EQ (100 Hz)
+Hold Y + Left / Right   turn it (EQ: up to 12 dB either way; bounces include it)
 A             mute       X                       solo
 Hold Y + A    this track goes through the rack (FX) or stays dry (DRY)
 START         bounce: mix the other playing tracks onto this one (press twice)
@@ -108,7 +119,15 @@ A ON THE DECK  ARMS (waits for sound, the default) or RECORDS NOW (the old way:
 SOUND STARTS A TAKE AT  how loud the first sound has to be. Set it just above
               the hiss you see on the IN meter when nothing plays (the red line).
 STOP AFTER SILENCE  NEVER (only A or B ends a take: best for drones), or a take
-              started by a sound ends by itself after that many seconds of quiet.
+              started by a sound ends by itself after that many seconds of quiet,
+              and the quiet tail is trimmed off (the last note's fade is kept).
+INPUTS        ONE, or TWO: the left input onto the chosen track and the right onto
+              its partner (1+2 or 3+4), both at once, like the Porta One. For a
+              stereo synth, or a synth and a pedal chain. X undoes both.
+CLICK         a click in your headphones, never recorded: OFF, WHILE ARMED (it
+              counts you in and keeps time through the take) or ALWAYS (whenever
+              the tape plays). A lamp on the DECK flashes with it, red on the one.
+TEMPO         the click's speed, 40-240 BPM.
 BRING IN A WAV  16-bit WAVs from bring-in/ (and your mixdowns and taped output):
               Left/Right chooses, A lays it on the track chosen on the DECK from
               where the tape is. X on the DECK undoes it.

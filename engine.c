@@ -11,6 +11,7 @@ static int RATE = 48000;
 static long CAP;
 static int16_t *T[NTRK];
 static int16_t *UB;                 /* the undo copy */
+static int16_t *UB2;                /* ...and of the second track, when two record at once */
 static uint8_t *OV[NTRK];
 static int OVB, NOV;                /* overview block size (samples) and count */
 
@@ -40,7 +41,20 @@ static long return_to = -1;         /* when the stop lands, go back here */
 static long sil_max, sil_n;         /* stop after this much silence (0: never) */
 static int sil_ends;                /* how many takes have ended that way */
 #define PRE_N 4096                  /* the moments just before the sound, so its attack isn't cut */
-static float pre[PRE_N];
+static float pre[PRE_N], preR[PRE_N];
+/* two tracks at once: the left input onto the chosen track, the right onto its partner (1+2, 3+4) */
+static int pair_on, rec_trk2 = -1;
+/* tidying after a take that silence ended: its quiet tail goes back to what was there */
+static int trim_want, trim_ready, trim_t1 = -1, trim_t2 = -1;
+static long trim_a, trim_b, last_w;
+/* the click: a beat to play to, heard and never recorded */
+static int click_mode;              /* 0 off, 1 while armed or recording, 2 whenever the tape plays */
+static float click_bpm = 100.f, click_env, click_ph, click_hz;
+static long click_anchor, click_free, beat_n;
+static int beat_acc;
+/* the clipboard: a stretch of one track, for pasting anywhere (on any tape) */
+static int16_t *clip;
+static long clip_n;
 static unsigned pre_w;
 static int rec_mode = MODE_REPLACE;
 static float add_keep = 1.f;
@@ -52,9 +66,19 @@ static int meta_dirty;
 static int u_valid, u_trk = -1, u_redo, u_broken;
 static long u_alo, u_ahi, u_blo, u_bhi, u_len;
 static int u_mute[NTRK], u_has_mute;
+static int u_trk2 = -1;
+static const char *u_what = "TAKE";
 
 /* tracks */
 static float vol[NTRK] = { .8f, .8f, .8f, .8f }, pan[NTRK];
+/* each track's EQ, like the Porta One's: a low shelf and a high shelf, in dB */
+static float eq_lo[NTRK], eq_hi[NTRK];
+typedef struct { float b0, b1, b2, a1, a2; } Bq;
+static Bq eq_bq[NTRK][2];           /* a low shelf at 100 Hz, a high shelf at 10 kHz */
+static int eq_flat[NTRK] = { 1, 1, 1, 1 };
+typedef float EqSt[NTRK][4];
+static EqSt eq_st, r_eq_st;
+static float u_eqlo[NTRK], u_eqhi[NTRK];
 static int mute[NTRK], solo[NTRK];
 static float gl[NTRK], gr[NTRK];
 static float peak[NTRK], in_peak, out_peak;
@@ -128,6 +152,43 @@ static void gains(void)
     }
 }
 
+static inline float bq(const Bq *q, float x, float *z)
+{
+    float y = q->b0 * x + z[0];
+    z[0] = q->b1 * x - q->a1 * y + z[1];
+    z[1] = q->b2 * x - q->a2 * y;
+    return y;
+}
+static inline float eqf(int t, float v, EqSt st)
+{
+    if (eq_flat[t]) return v;
+    return bq(&eq_bq[t][1], bq(&eq_bq[t][0], v, &st[t][0]), &st[t][2]);
+}
+/* shelving filters (the audio EQ cookbook), slope 1 */
+static Bq shelf(int high, float f, float db)
+{
+    float A = powf(10.f, db / 40.f), w = 6.2831853f * f / (float)RATE, cw = cosf(w), sw = sinf(w);
+    float al = sw / 2.f * sqrtf(2.f), sa = 2.f * sqrtf(A) * al;
+    float b0, b1, b2, a0, a1, a2;
+    if (!high) {
+        b0 = A * ((A + 1) - (A - 1) * cw + sa); b1 = 2 * A * ((A - 1) - (A + 1) * cw); b2 = A * ((A + 1) - (A - 1) * cw - sa);
+        a0 = (A + 1) + (A - 1) * cw + sa; a1 = -2 * ((A - 1) + (A + 1) * cw); a2 = (A + 1) + (A - 1) * cw - sa;
+    } else {
+        b0 = A * ((A + 1) + (A - 1) * cw + sa); b1 = -2 * A * ((A - 1) + (A + 1) * cw); b2 = A * ((A + 1) + (A - 1) * cw - sa);
+        a0 = (A + 1) - (A - 1) * cw + sa; a1 = 2 * ((A - 1) - (A + 1) * cw); a2 = (A + 1) - (A - 1) * cw - sa;
+    }
+    Bq q = { b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0 };
+    return q;
+}
+static void eq_gains(void)
+{
+    for (int t = 0; t < NTRK; t++) {
+        eq_bq[t][0] = shelf(0, 100.f, eq_lo[t]);
+        eq_bq[t][1] = shelf(1, 10000.f, eq_hi[t]);
+        eq_flat[t] = fabsf(eq_lo[t]) < .01f && fabsf(eq_hi[t]) < .01f;
+    }
+}
+
 int engine_init(int rate, int max_minutes)
 {
     RATE = rate > 0 ? rate : 48000;
@@ -142,8 +203,10 @@ int engine_init(int rate, int max_minutes)
         if (!T[t] || !OV[t]) return 0;
     }
     UB = calloc((size_t)CAP + 2, sizeof(int16_t));
+    UB2 = calloc((size_t)CAP + 2, sizeof(int16_t));
     orbuf = calloc((size_t)OR_N * 2, sizeof(int16_t));
-    if (!UB || !orbuf) return 0;
+    if (!UB || !UB2 || !orbuf) return 0;
+    eq_gains();
     rack = fx_new(RATE); r_rack = fx_new(RATE);
     if (!rack || !r_rack) return 0;
     fx_defaults(&rack_p);
@@ -268,6 +331,7 @@ static void undo_keep(int t, long p)
 {
     if (in_seg(p, u_alo, u_ahi) || in_seg(p, u_blo, u_bhi)) return;
     UB[p] = T[t][p];
+    if (u_trk2 >= 0) UB2[p] = T[u_trk2][p];
     if (u_alo == u_ahi) { u_alo = p; u_ahi = p + 1; }
     else if (p == u_ahi) {
         u_ahi++;
@@ -287,24 +351,36 @@ static inline void ov_put(int t, long w, float v)
     else if (q > OV[t][b]) OV[t][b] = q;
 }
 
-static void write_take(long w, float in)
+static void put(int t, long w, float in)
 {
-    int t = rec_trk;
-    if (w < 0 || w >= CAP) return;
-    undo_keep(t, w);
     float v = in;
     if (rec_mode == MODE_ADD) v += smp(t, w) * add_keep;
     if (v > 1.f) v = 1.f;
     if (v < -1.f) v = -1.f;
     T[t][w] = (int16_t)lrintf(v * 32767.f);
     ov_put(t, w, v);
-    if (w + 1 > len) len = w + 1;
     dirty |= 1u << t;
 }
 
-static void end_take(void) { rec_trk = -1; rec_tail = 0; trig_take = 0; sil_n = 0; }
+static void write_take(long w, float a, float b)
+{
+    if (w < 0 || w >= CAP) return;
+    undo_keep(rec_trk, w);
+    put(rec_trk, w, a);
+    if (rec_trk2 >= 0) put(rec_trk2, w, b);
+    if (w + 1 > len) len = w + 1;
+    last_w = w;
+}
+
+static void end_take(void)
+{
+    if (trim_want && rec_trk >= 0 && last_w + 1 > trim_a) { trim_t1 = rec_trk; trim_t2 = rec_trk2; trim_b = last_w + 1; trim_ready = 1; }
+    trim_want = 0;
+    rec_trk = -1; rec_trk2 = -1; rec_tail = 0; trig_take = 0; sil_n = 0;
+}
 
 static void begin_take(int t);
+static void ov_rebuild(int t, long a, long b);
 static inline long pre_len(void) { long p = RATE / 50; return p > PRE_N ? PRE_N : p; }
 
 /* the first sound on an armed track: the take starts here, with the moments just before it */
@@ -323,6 +399,10 @@ static void trigger(void)
         if (loop_on && w0 >= loop_out) w0 = a;
         pos = (double)(w0 + latency);
         speed = 1.f; playing = 1;           /* no wind-up: the take is already under way */
+        if (click_mode) {                   /* the click carries on into the take without a hiccup */
+            long bl = (long)((float)RATE * 60.f / click_bpm);
+            click_anchor = (long)pos - (click_free % bl);
+        }
     } else {
         long p = (long)pos;
         w0 = p - latency;
@@ -334,7 +414,8 @@ static void trigger(void)
         long w = w0 - P + k;
         if (w < lo || w < 0) continue;
         if (w < take_from) take_from = w;
-        write_take(w, pre[(pre_w - (unsigned)P + (unsigned)k) & (PRE_N - 1)]);
+        unsigned q = (pre_w - (unsigned)P + (unsigned)k) & (PRE_N - 1);
+        write_take(w, pre[q], preR[q]);
     }
 }
 
@@ -361,14 +442,21 @@ void engine_process(float *l, float *r, int n)
     float bpk[NTRK] = { 0 }, bin = 0.f, bout = 0.f;
 
     for (int i = 0; i < n; i++) {
-        /* the input, mono */
+        /* the input: mono, or a pair (left and right onto two tracks) */
         float il = l[i], ir = r[i];
         env_l = fmaxf(fabsf(il), env_l * env_k);
         env_r = fmaxf(fabsf(ir), env_r * env_k);
-        float in = env_r < 0.05f * env_l ? il : env_l < 0.05f * env_r ? ir : 0.5f * (il + ir);
-        in *= in_gain;
-        if (fabsf(in) > bin) bin = fabsf(in);
-        if (fx_pre && cal_state != CAL_RUNNING) { float a = in, b = in; fx_tick(rack, &a, &b); in = 0.5f * (a + b); }
+        float in, inR = 0.f;
+        if (pair_on) { in = il * in_gain; inR = ir * in_gain; }
+        else in = (env_r < 0.05f * env_l ? il : env_l < 0.05f * env_r ? ir : 0.5f * (il + ir)) * in_gain;
+        float lvl = pair_on ? fmaxf(fabsf(in), fabsf(inR)) : fabsf(in);
+        if (lvl > bin) bin = lvl;
+        if (fx_pre && cal_state != CAL_RUNNING) {
+            float a = in, b = pair_on ? inR : in;
+            fx_tick(rack, &a, &b);
+            if (pair_on) { in = a; inR = b; } else in = 0.5f * (a + b);
+            lvl = pair_on ? fmaxf(fabsf(in), fabsf(inR)) : fabsf(in);
+        }
 
         if (cal_state == CAL_RUNNING) {
             /* clicks out, listening for them coming back */
@@ -428,6 +516,7 @@ void engine_process(float *l, float *r, int n)
                     else v = bench_read(T[t], CAP, &bench[t], bph[t], xf, NULL);
                     bph[t] = bench_step(bph[t], st, &bench[t]);
                 } else v = rd(t, pos, xf);
+                v = eqf(t, v, eq_st);
                 v = tape_weather(&twx[t], v, wx.drop, wx.wear);
                 if (fabsf(v) > bpk[t]) bpk[t] = fabsf(v);
                 if (fxsend[t] || fx_pre) { ol += v * gl[t]; orr += v * gr[t]; }
@@ -445,7 +534,7 @@ void engine_process(float *l, float *r, int n)
         }
 
         /* an armed track waits for the first sound */
-        if (arm_trk >= 0 && rec_trk < 0 && shuttle_dir == 0 && !bench[arm_trk].on && fabsf(in) > arm_th &&
+        if (arm_trk >= 0 && rec_trk < 0 && shuttle_dir == 0 && !bench[arm_trk].on && lvl > arm_th &&
             ((!playing && speed == 0.f) || (playing && speed == 1.f))) trigger();
 
         /* recording, only at full speed */
@@ -454,18 +543,26 @@ void engine_process(float *l, float *r, int n)
             long p = (long)pos;
             long w = p - latency;
             if (loop_on && w < loop_in && p >= loop_in) w += loop_out - loop_in;
-            write_take(w, in);
+            write_take(w, in, inR);
             if (trig_take && sil_max > 0 && rec_tail == 0) {   /* stop after a stretch of silence */
-                sil_n = fabsf(in) < arm_th * 0.5f ? sil_n + 1 : 0;
-                if (sil_n >= sil_max) { finish(); sil_ends++; }
+                sil_n = lvl < arm_th * 0.5f ? sil_n + 1 : 0;
+                if (sil_n >= sil_max) {
+                    finish(); sil_ends++;
+                    if (!loop_on) {   /* and the quiet tail goes, keeping a moment for the last note to fade */
+                        trim_want = 1;
+                        trim_a = w - sil_max + RATE * 3 / 10;
+                        if (trim_a < take_from) trim_a = take_from;
+                    }
+                }
             }
             if (rec_tail > 0 && --rec_tail == 0) end_take();
         }
+        preR[pre_w & (PRE_N - 1)] = inR;
         pre[pre_w++ & (PRE_N - 1)] = in;
 
         /* the input heard through */
         int mon = monitor == MON_ALWAYS || (monitor == MON_RECORDING && rec_trk >= 0 && rec_tail == 0);
-        if (mon) { ol += in; orr += in; }
+        if (mon) { ol += in; orr += pair_on ? inR : in; }
         if (!fx_pre) fx_tick(rack, &ol, &orr);
         ol += dl; orr += dr;
 
@@ -506,7 +603,28 @@ void engine_process(float *l, float *r, int n)
         if (orr < -0.9f) orr = -0.9f + 0.1f * tanhf((orr + 0.9f) * 10.f);
         float pk = fmaxf(fabsf(ol), fabsf(orr));
         if (pk > bout) bout = pk;
-        l[i] = ol; r[i] = orr;
+        /* the click: added after everything, so taping what you hear leaves it out */
+        float ck = 0.f;
+        if (click_mode) {
+            int active = arm_trk >= 0 || rec_trk >= 0 || (click_mode == 2 && playing && speed == 1.f);
+            long bl = (long)((float)RATE * 60.f / click_bpm);
+            if (active && bl > 0) {
+                long ph = -1;
+                if (playing && speed == 1.f && shuttle_dir == 0) ph = (long)pos - click_anchor;
+                else if (!playing && speed == 0.f) ph = click_free++;
+                if (ph >= 0 && ph % bl == 0) {
+                    beat_acc = (ph / bl) % 4 == 0;
+                    click_env = 1.f; click_ph = 0.f; click_hz = beat_acc ? 1760.f : 1175.f; beat_n++;
+                }
+            }
+            if (!active) click_free = 0;
+            if (click_env > 0.001f) {
+                ck = 0.22f * click_env * sinf(click_ph);
+                click_ph += 6.2831853f * click_hz / (float)RATE;
+                click_env *= 1.f - 1.f / (0.012f * (float)RATE);
+            }
+        }
+        l[i] = ol + ck; r[i] = orr + ck;
         if (or_on) {   /* taping what you hear */
             if (or_w - __atomic_load_n(&or_r, __ATOMIC_ACQUIRE) < OR_N) {
                 unsigned k = (or_w & (OR_N - 1)) * 2;
@@ -547,10 +665,11 @@ void engine_stop(void)
 
 static void begin_take(int t)
 {
-    u_valid = 1; u_trk = t; u_redo = 0; u_broken = 0;
+    rec_trk2 = pair_on && !bench[t ^ 1].on ? (t ^ 1) : -1;
+    u_valid = 1; u_trk = t; u_trk2 = rec_trk2; u_redo = 0; u_broken = 0; u_what = "TAKE";
     u_alo = u_ahi = u_blo = u_bhi = 0;
     u_len = len; u_has_mute = 0; u_has_bench = 0;
-    rec_trk = t; rec_tail = 0; trig_take = 0; sil_n = 0; return_to = -1;
+    rec_trk = t; rec_tail = 0; trig_take = 0; sil_n = 0; return_to = -1; trim_want = 0;
 }
 
 void engine_punch(int t)
@@ -595,12 +714,122 @@ void engine_locate(double p)
 void engine_arm(int t)
 {
     lock();
-    arm_trk = (t >= 0 && t < NTRK && !bench[t].on && cal_state != CAL_RUNNING) ? t : -1;
+    arm_trk = (t >= 0 && t < NTRK && !bench[t].on && !(pair_on && bench[t ^ 1].on) && cal_state != CAL_RUNNING) ? t : -1;
     unlock();
 }
 void engine_set_trigger(float db) { lock(); arm_th = powf(10.f, db / 20.f); unlock(); }
 void engine_set_silence_stop(float secs) { lock(); sil_max = secs > 0.f ? (long)(secs * (float)RATE) : 0; unlock(); }
 void engine_finish_take(void) { lock(); finish(); unlock(); }
+
+void engine_set_pair(int on) { lock(); if (rec_trk < 0) pair_on = on ? 1 : 0; unlock(); }
+void engine_set_click(int mode, float bpm)
+{
+    lock();
+    click_mode = mode; click_bpm = bpm < 30.f ? 30.f : bpm > 300.f ? 300.f : bpm;
+    unlock();
+}
+void engine_set_eq(int t, float lo, float hi)
+{
+    if (t < 0 || t >= NTRK) return;
+    lock();
+    eq_lo[t] = lo < -15.f ? -15.f : lo > 15.f ? 15.f : lo;
+    eq_hi[t] = hi < -15.f ? -15.f : hi > 15.f ? 15.f : hi;
+    eq_gains();
+    meta_dirty = 1;
+    unlock();
+}
+
+/* after a take that silence ended: its quiet tail goes back to what was on the tape (the main loop calls this) */
+void engine_tidy(void)
+{
+    lock();
+    int go = trim_ready, t1 = trim_t1, t2 = trim_t2;
+    long a = trim_a, b = trim_b, ul = u_len;
+    trim_ready = 0;
+    int ok = go && u_valid && u_trk == t1 && !u_redo && a < b && rec_trk < 0;
+    unlock();
+    if (!ok) return;
+    for (long p = a; p < b; p++) {
+        if (!(in_seg(p, u_alo, u_ahi) || in_seg(p, u_blo, u_bhi))) continue;
+        T[t1][p] = UB[p];
+        if (t2 >= 0) T[t2][p] = UB2[p];
+    }
+    ov_rebuild(t1, a, b);
+    if (t2 >= 0) ov_rebuild(t2, a, b);
+    lock();
+    if (len > ul && len <= b + RATE) len = a > ul ? a : ul;
+    dirty |= 1u << t1;
+    if (t2 >= 0) dirty |= 1u << t2;
+    unlock();
+}
+
+/* ---------- copy, cut and paste: a stretch of one track ---------- */
+
+long engine_copy(int t, long a, long b)
+{
+    if (t < 0 || t >= NTRK) return 0;
+    if (a < 0) a = 0;
+    if (b > len) b = len;
+    if (b <= a) return 0;
+    int16_t *c = realloc(clip, (size_t)(b - a) * sizeof(int16_t));
+    if (!c) return 0;
+    memcpy(c, T[t] + a, (size_t)(b - a) * sizeof(int16_t));
+    lock(); clip = c; clip_n = b - a; unlock();
+    return b - a;
+}
+
+static int edit_begin(int t, long a, long b, const char *what)
+{
+    lock();
+    int ok = !bench[t].on && cal_state != CAL_RUNNING;
+    if (ok && rec_trk >= 0) { end_take(); stop_pending = 0; }
+    if (ok) {
+        u_valid = 1; u_trk = t; u_trk2 = -1; u_what = what; u_redo = 0; u_broken = 0;
+        u_alo = a; u_ahi = b; u_blo = u_bhi = 0;
+        u_len = len; u_has_mute = 0; u_has_bench = 0;
+    }
+    unlock();
+    if (ok) memcpy(UB + a, T[t] + a, (size_t)(b - a) * sizeof(int16_t));
+    return ok;
+}
+static void edit_end(int t, long a, long b)
+{
+    ov_rebuild(t, a, b);
+    lock();
+    if (b > len) len = b;
+    dirty |= 1u << t;
+    unlock();
+}
+
+long engine_cut(int t, long a, long b)
+{
+    long n = engine_copy(t, a, b);
+    if (n <= 0) return n;
+    if (a < 0) a = 0;
+    if (!edit_begin(t, a, a + n, "CUT")) return -2;
+    memset(T[t] + a, 0, (size_t)n * sizeof(int16_t));
+    edit_end(t, a, a + n);
+    return n;
+}
+
+/* lays the clipboard from here: replacing, or on top when takes add */
+long engine_paste(int t, long at)
+{
+    if (t < 0 || t >= NTRK || !clip || clip_n <= 0) return 0;
+    if (at < 0) at = 0;
+    long n = clip_n;
+    if (at + n > CAP) n = CAP - at;
+    if (n <= 0) return 0;
+    if (!edit_begin(t, at, at + n, "PASTE")) return -2;
+    for (long i = 0; i < n; i++) {
+        float v = (float)clip[i] / 32767.f;
+        if (rec_mode == MODE_ADD) v += (float)T[t][at + i] / 32767.f * add_keep;
+        v = v > 1.f ? 1.f : v < -1.f ? -1.f : v;
+        T[t][at + i] = (int16_t)lrintf(v * 32767.f);
+    }
+    edit_end(t, at, at + n);
+    return n;
+}
 
 void engine_loop_mark(void)
 {
@@ -649,6 +878,15 @@ static void ov_rebuild(int t, long a, long b)
     }
 }
 
+static void swap_range_b(int t, int16_t *B, long a, long b)
+{
+    const long CH = 8192;
+    for (long s = a; s < b; s += CH) {
+        long e = s + CH < b ? s + CH : b;
+        for (long i = s; i < e; i++) { int16_t x = T[t][i]; T[t][i] = B[i]; B[i] = x; }
+    }
+    ov_rebuild(t, a, b);
+}
 static void swap_range(int t, long a, long b)
 {
     const long CH = 8192;   /* in pieces: the audio thread only reads while this happens */
@@ -669,21 +907,26 @@ void engine_undo(void)
     int t = u_trk;
     swap_range(t, u_alo, u_ahi);
     swap_range(t, u_blo, u_bhi);
+    if (u_trk2 >= 0) { swap_range_b(u_trk2, UB2, u_alo, u_ahi); swap_range_b(u_trk2, UB2, u_blo, u_bhi); }
     lock();
     long l2 = len; len = u_len; u_len = l2;
     if (u_has_mute) {
         for (int k = 0; k < NTRK; k++) { int m = mute[k]; mute[k] = u_mute[k]; u_mute[k] = m; }
+        for (int k = 0; k < NTRK; k++) { float a = eq_lo[k], b = eq_hi[k]; eq_lo[k] = u_eqlo[k]; eq_hi[k] = u_eqhi[k]; u_eqlo[k] = a; u_eqhi[k] = b; }
+        eq_gains();
         gains();
         meta_dirty = 1;
     }
     if (u_has_bench) { BenchSet b = bench[t]; bench[t] = u_bench; u_bench = b; bph[t] = 0; }
     u_redo = !u_redo;
     dirty |= 1u << t;
+    if (u_trk2 >= 0) dirty |= 1u << u_trk2;
     unlock();
 }
 
 static void whole_track_undo(int t)
 {
+    u_trk2 = -1; u_what = "CHANGE";
     u_valid = 1; u_trk = t; u_redo = 0; u_broken = 0;
     u_alo = 0; u_ahi = len; u_blo = u_bhi = 0;
     u_len = len; u_has_mute = 0; u_has_bench = 0;
@@ -697,6 +940,7 @@ int engine_clear(int t)
     if (rec_trk >= 0) { end_take(); stop_pending = 0; }
     unlock();
     whole_track_undo(t);
+    u_what = "CLEAR";
     memset(T[t], 0, (size_t)len * sizeof(int16_t));
     memset(OV[t], 0, (size_t)NOV);
     lock(); dirty |= 1u << t; unlock();
@@ -719,11 +963,13 @@ int engine_bounce(int target)
     unlock();
     if (!ns || len <= 0) return 0;
     whole_track_undo(target);
+    u_what = "BOUNCE";
     u_has_mute = 1;
-    for (int t = 0; t < NTRK; t++) u_mute[t] = mute[t];
+    for (int t = 0; t < NTRK; t++) { u_mute[t] = mute[t]; u_eqlo[t] = eq_lo[t]; u_eqhi[t] = eq_hi[t]; }
+    EqSt bst; memset(bst, 0, sizeof(bst));
     for (long i = 0; i < len; i++) {
         float s = 0.f;
-        for (int t = 0; t < NTRK; t++) if (src[t]) s += (float)(t == target ? UB[i] : T[t][i]) * g[t];
+        for (int t = 0; t < NTRK; t++) if (src[t]) s += eqf(t, (float)(t == target ? UB[i] : T[t][i]) / 32767.f, bst) * g[t] * 32767.f;
         s /= 32767.f;
         if (s > 1.f) s = 1.f;
         if (s < -1.f) s = -1.f;
@@ -733,6 +979,8 @@ int engine_bounce(int target)
     lock();
     for (int t = 0; t < NTRK; t++) if (src[t] && t != target) mute[t] = 1;
     vol[target] = 1.f;
+    for (int t = 0; t < NTRK; t++) if (src[t]) eq_lo[t] = eq_hi[t] = 0.f;   /* the EQ is in the bounce now */
+    eq_gains();
     gains();
     dirty |= 1u << target;
     meta_dirty = 1;
@@ -767,6 +1015,12 @@ void engine_view(EngineView *v)
     v->playing = playing || speed != 0.f;
     v->rec_track = rec_tail ? -1 : rec_trk;
     v->armed = arm_trk;
+    v->rec_track2 = rec_tail ? -1 : rec_trk2;
+    v->armed2 = pair_on && arm_trk >= 0 ? (arm_trk ^ 1) : -1;
+    v->pair = pair_on;
+    v->clip_len = clip_n;
+    v->click = click_mode; v->beat_n = beat_n; v->beat_acc = beat_acc;
+    v->undo_track2 = u_trk2; v->undo_what = u_what;
     v->silence_ends = sil_ends;
     v->take_from = take_from;
     v->shuttle = shuttle_dir;
@@ -777,6 +1031,7 @@ void engine_view(EngineView *v)
     for (int t = 0; t < NTRK; t++) {
         v->vol[t] = vol[t]; v->pan[t] = pan[t]; v->mute[t] = mute[t]; v->solo[t] = solo[t];
         v->peak[t] = peak[t];
+        v->eq_lo[t] = eq_lo[t]; v->eq_hi[t] = eq_hi[t];
     }
     v->in_peak = in_peak; v->out_peak = out_peak;
     v->rec_mode = rec_mode; v->add_keep = add_keep; v->monitor = monitor;
@@ -828,9 +1083,10 @@ void engine_new_tape(void)
     playing = 0; speed = 0.f; shuttle_dir = 0; stop_pending = 0; pos = 0.0;
     long old = len;
     len = 0; loop_on = 0; loop_stage = 0; loop_in = loop_out = 0; full = 0;
-    for (int t = 0; t < NTRK; t++) { vol[t] = .8f; pan[t] = 0.f; mute[t] = solo[t] = 0; peak[t] = 0.f; }
+    for (int t = 0; t < NTRK; t++) { vol[t] = .8f; pan[t] = 0.f; mute[t] = solo[t] = 0; peak[t] = 0.f; eq_lo[t] = eq_hi[t] = 0.f; }
+    eq_gains();
     gains();
-    u_valid = 0; u_trk = -1;
+    u_valid = 0; u_trk = -1; u_trk2 = -1; click_anchor = 0; trim_ready = 0;
     memset(bench, 0, sizeof(bench));
     for (int t = 0; t < NTRK; t++) fxsend[t] = 1;
     dirty = 0; meta_dirty = 0;
@@ -874,6 +1130,7 @@ int engine_meta_dirty(void)
 void engine_render_begin(void)
 {
     lock();
+    memset(r_eq_st, 0, sizeof(r_eq_st));
     for (int t = 0; t < NTRK; t++) { r_bench[t] = bench[t]; r_bph[t] = 0; memset(&r_gst[t], 0, sizeof(r_gst[t])); r_gst[t].rng = 0x51ED27u * (unsigned)(t + 1); }
     FxParams p = rack_p;
     int pre = fx_pre;
@@ -904,6 +1161,7 @@ void engine_render_mix(float *lr, long from, int n)
                 else v = bench_read(T[t], CAP, &r_bench[t], r_bph[t], xf, NULL);
                 r_bph[t] = bench_step(r_bph[t], bench_ratio(&r_bench[t]), &r_bench[t]);
             } else v = smp(t, p);
+            v = eqf(t, v, r_eq_st);
             v = tape_weather(&r_twx[t], v, r_drop, r_wear);
             if (snd[t]) { ol += v * a[t]; orr += v * b[t]; } else { dl += v * a[t]; dr += v * b[t]; }
         }
@@ -965,6 +1223,7 @@ int engine_bench_print(int t)
     unlock();
     if (!ok) return 0;
     whole_track_undo(t);
+    u_what = "PRINT";
     u_has_bench = 1; u_bench = s;
     const long xf = RATE / 100;
     const double step = bench_ratio(&s);
@@ -1047,7 +1306,7 @@ int engine_import_begin(int t, long end)
     if (!ok) return 0;
     if (end > CAP) end = CAP;
     long hi = end > len ? end : len;
-    u_valid = 1; u_trk = t; u_redo = 0; u_broken = 0;
+    u_valid = 1; u_trk = t; u_trk2 = -1; u_what = "WAV"; u_redo = 0; u_broken = 0;
     u_alo = 0; u_ahi = hi; u_blo = u_bhi = 0;
     u_len = len; u_has_mute = 0; u_has_bench = 0;
     memcpy(UB, T[t], (size_t)hi * sizeof(int16_t));

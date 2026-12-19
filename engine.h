@@ -27,6 +27,15 @@ typedef struct {
     int armed;              /* the track waiting for the first sound, -1 for none */
     long take_from;         /* where the last take started by a sound began */
     int silence_ends;       /* counts takes ended by silence */
+    int rec_track2, armed2; /* the partner track when two record at once (-1: none) */
+    int pair;               /* two tracks at once: left and right inputs */
+    long clip_len;          /* what's on the clipboard */
+    int click;              /* the click: 0 off, 1 armed/recording, 2 whenever it plays */
+    long beat_n;            /* counts clicks; beat_acc: the last was the first of a bar */
+    int beat_acc;
+    int undo_track2;        /* the second track an undo covers (-1: none) */
+    const char *undo_what;  /* what the undo takes back: TAKE, CUT, PASTE, BOUNCE... */
+    float eq_lo[NTRK], eq_hi[NTRK];
     int shuttle;            /* -1 rewinding, 1 winding forward, 0 no */
     double pos;             /* where the tape is, in samples */
     float speed;
@@ -83,7 +92,14 @@ void engine_punch(int trk);         /* start or stop recording on a track (start
 void engine_arm(int trk);           /* this track waits for the first sound, then records (-1: none) */
 void engine_set_trigger(float db);  /* how loud that first sound has to be */
 void engine_set_silence_stop(float secs);   /* a take started by a sound stops after this much silence (0: never) */
-void engine_finish_take(void);      /* stop recording; a take started by a sound also stops the tape and goes back to its start */
+void engine_finish_take(void);
+void engine_set_pair(int on);       /* left input onto the chosen track, right onto its partner (1+2, 3+4) */
+void engine_set_click(int mode, float bpm);
+void engine_set_eq(int trk, float lo_db, float hi_db);
+void engine_tidy(void);             /* call every frame: trims the quiet tail of a take silence ended */
+long engine_copy(int trk, long a, long b);
+long engine_cut(int trk, long a, long b);
+long engine_paste(int trk, long at);      /* stop recording; a take started by a sound also stops the tape and goes back to its start */
 void engine_shuttle(int dir);       /* hold to wind: -1 back, 1 forward, 0 let go */
 void engine_locate(double pos);
 void engine_loop_mark(void);        /* IN here, then OUT here (loops), then off */

@@ -27,6 +27,7 @@ static long dl_w;
 static int loopback;        /* output comes back in */
 static int synth_on;        /* the pretend synth plays */
 static long burst_at = -1;  /* the synth starts at exactly this sample (its first note there) */
+static float right_gain = 1.f;   /* the right input: the left times this */
 static long t_all;
 static int fails;
 
@@ -50,7 +51,7 @@ static void run(double seconds)
             if (loopback) in += delay_line[(dl_w + i + SR - DELAY) % SR];
             if (synth_on) in += synth(t_all + i);
             if (burst_at >= 0 && t_all + i >= burst_at) in += synth(t_all + i - burst_at);
-            l[i] = r[i] = in;
+            l[i] = in; r[i] = in * right_gain;
         }
         engine_process(l, r, BLK);
         for (int i = 0; i < BLK; i++) delay_line[(dl_w + i) % SR] = l[i];
@@ -187,6 +188,109 @@ static void armed_takes(void)
     engine_arm(-1);
     engine_view(&v);
     check(v.armed < 0, "A again disarms");
+}
+
+static long last_sound(int t, long to)
+{
+    const int16_t *s = engine_track(t);
+    for (long i = to - 1; i >= 0; i--) if (abs(s[i]) > 160) return i;
+    return -1;
+}
+static double rms_out(float *x, long n) { double e = 0; for (long i = 0; i < n; i++) e += (double)x[i] * x[i]; return sqrt(e / (double)n); }
+
+/* two tracks at once, the EQ, the click, copy/cut/paste, and trimming the quiet after a take */
+static void new_tools(void)
+{
+    EngineView v;
+    printf("two tracks at once, EQ, the click, copy and paste, trimming\n");
+    TapeInfo nt; store_new(&nt);
+    engine_new_tape();
+    engine_set_monitor(MON_OFF); engine_set_motor(0); engine_set_rec_mode(MODE_REPLACE);
+    engine_set_trigger(-40.f); engine_set_silence_stop(0.f);
+
+    engine_set_pair(1); right_gain = -0.5f;
+    engine_arm(0);
+    run(0.2);
+    burst_at = t_all + 100;
+    run(2.5);
+    engine_finish_take();
+    run(0.3);
+    burst_at = -1; right_gain = 1.f;
+    engine_view(&v);
+    double a = rms(0, 0, 2 * SR), b = rms(1, 0, 2 * SR);
+    printf("  left %.3f, right %.3f\n", a, b);
+    check(v.used[0] && v.used[1] && a > 0.05 && fabs(b / a - 0.5) < 0.03, "INPUTS TWO: left onto track 1, right onto track 2, at once");
+    check(engine_track(1)[SR / 2] == -engine_track(0)[SR / 2] / 2 || abs(engine_track(1)[SR / 2] + engine_track(0)[SR / 2] / 2) <= 1, "sample for sample");
+    engine_undo();
+    check(rms(0, 0, 3 * SR) == 0.0 && rms(1, 0, 3 * SR) == 0.0, "X undoes both tracks of the take");
+    engine_undo();
+    check(fabs(rms(0, 0, 2 * SR) - a) < 1e-6 && fabs(rms(1, 0, 2 * SR) - b) < 1e-6, "and X again brings both back");
+    engine_set_pair(0);
+
+    /* EQ: a 14 kHz tone and a 40 Hz tone on track 3, heard through the mixdown */
+    int16_t *t2 = engine_track(2);
+    for (long i = 0; i < SR; i++) t2[i] = (int16_t)(8000 * sinf(6.2831853f * 14000.f * (float)i / SR));
+    for (long i = SR; i < 2 * SR; i++) t2[i] = (int16_t)(8000 * sinf(6.2831853f * 40.f * (float)i / SR));
+    engine_set_mute(0, 1); engine_set_mute(1, 1); engine_set_mute(3, 1);
+    float *buf = malloc(sizeof(float) * 2 * SR);
+    double hiF, hiC, loF, loB;
+    engine_set_eq(2, 0, 0); engine_render_begin(); engine_render_mix(buf, SR / 4, SR / 2); hiF = rms_out(buf, SR);
+    engine_render_begin(); engine_render_mix(buf, SR + SR / 4, SR / 2); loF = rms_out(buf, SR);
+    engine_set_eq(2, 0, -12); engine_render_begin(); engine_render_mix(buf, SR / 4, SR / 2); hiC = rms_out(buf, SR);
+    engine_set_eq(2, 9, 0); engine_render_begin(); engine_render_mix(buf, SR + SR / 4, SR / 2); loB = rms_out(buf, SR);
+    printf("  14 kHz with HIGH -12: x%.2f.  40 Hz with LOW +9: x%.2f\n", hiC / hiF, loB / loF);
+    check(hiC / hiF < 0.4, "HIGH EQ down takes the top off");
+    check(loB / loF > 2.0, "LOW EQ up lifts the bottom");
+    engine_set_eq(2, 0, 0);
+    free(buf);
+    for (int k = 0; k < NTRK; k++) engine_set_mute(k, 0);
+
+    /* copy, paste, cut */
+    long n = engine_copy(0, SR / 2, SR);
+    long at = 3 * SR;
+    long got = engine_paste(3, at);
+    int same = got == n && n == SR / 2;
+    for (long i = 0; same && i < n; i++) same = engine_track(3)[at + i] == engine_track(0)[SR / 2 + i];
+    check(same, "TAPE TOOLS: copy half a second of track 1, paste it onto track 4 exactly");
+    engine_undo();
+    check(rms(3, at, at + n) == 0.0, "X undoes the paste");
+    double before = rms(0, SR / 2, SR);
+    engine_cut(0, SR / 2, SR);
+    check(rms(0, SR / 2, SR) == 0.0 && before > 0.05, "cut leaves a gap");
+    engine_undo();
+    check(fabs(rms(0, SR / 2, SR) - before) < 1e-9, "and X puts it back");
+
+    /* the click: a beat while armed, never on the tape */
+    engine_set_click(1, 120.f);
+    engine_arm(2);
+    run_cap(SR, capbuf);
+    int clicks = 0;
+    long last_hit = -SR;
+    for (long i = 0; i < SR; i++) if (fabsf(capbuf[i]) > 0.1f && i - last_hit > SR / 10) { clicks++; last_hit = i; }
+    float mx = 0; for (long i = 0; i < SR; i++) mx = fmaxf(mx, fabsf(capbuf[i]));
+    printf("  %d clicks in a second at 120 BPM (loudest %.2f)\n", clicks, mx);
+    check(clicks == 2, "CLICK: armed, it ticks at the tempo");
+    engine_arm(-1);
+    run_cap(SR / 2, capbuf);
+    mx = 0; for (long i = SR / 10; i < SR / 2; i++) mx = fmaxf(mx, fabsf(capbuf[i]));
+    check(mx < 0.01f, "and stops when nothing is armed");
+    engine_set_click(0, 120.f);
+
+    /* a take that silence ends: its quiet tail is trimmed off */
+    engine_set_silence_stop(1.f);
+    engine_locate(6.0 * SR);
+    engine_arm(3);
+    run(0.2);
+    burst_at = t_all + 100;
+    run(1.0);
+    burst_at = -1;
+    run(2.5);
+    engine_tidy();
+    engine_view(&v);
+    long ls = last_sound(3, v.cap - 2);
+    printf("  last sound %.2f s, tape now ends at %.2f s\n", (double)ls / SR, (double)v.len / SR);
+    check(!v.playing && v.len > ls && v.len - ls < SR * 45 / 100 && v.len - ls > SR / 5, "STOP AFTER SILENCE: the quiet tail is trimmed, the note's fade kept");
+    engine_set_silence_stop(0.f);
 }
 
 static void bench_and_rack(void)
@@ -566,6 +670,7 @@ int main(int argc, char **argv)
     check(n == 2, "two tapes on the shelf");
 
     armed_takes();
+    new_tools();
     bench_and_rack();
     weather_tests();
     store_load(back.id, &back);
@@ -575,7 +680,7 @@ int main(int argc, char **argv)
     static uint32_t fb[SCR_W * SCR_H];
     UiState u;
     memset(&u, 0, sizeof(u));
-    u.rec_wait = 1; u.trig_db = -40.f;
+    u.rec_wait = 1; u.trig_db = -40.f; u.zero_pos = -1; u.bpm = 100.f;
     u.t = 1.0; u.tape = &back; u.sel = 2; u.battery = 82; u.out_label = "ADAPTER"; u.in_ok = 1;
     engine_set_mute(0, 0); engine_set_mute(1, 0); engine_set_mute(2, 0); engine_set_mute(3, 1);
     engine_set_vol(1, 0.55f); engine_set_pan(1, -0.6f); engine_set_pan(2, 0.4f); engine_set_solo(2, 0);
@@ -586,6 +691,15 @@ int main(int argc, char **argv)
     run(0.6);
     u.tab = TAB_DECK; shot(shots, "1-deck", &u, fb);
     engine_punch(2); run(0.1); synth_on = 0;
+    {   /* the click's lamp, the zero, two tracks armed */
+        engine_stop(); run(0.3);
+        engine_set_click(1, 96.f); u.bpm = 96.f; u.zero_pos = 1.5 * SR;
+        engine_set_pair(1); u.pair_in = 1; engine_arm(2);
+        run_cap(SR / 50, NULL);
+        u.tab = TAB_DECK; shot(shots, "1b-deck-pair-armed", &u, fb);
+        engine_arm(-1); engine_set_pair(0); u.pair_in = 0; engine_set_click(0, 96.f); u.zero_pos = -1;
+        engine_locate(3.1 * SR); engine_play(); run(0.3);
+    }
     u.tab = TAB_MIXER; shot(shots, "2-mixer", &u, fb);
     {
         BenchSet b1 = { 1, 0, (long)(2.4 * SR), (long)(3.9 * SR), SR / 4, -12.f }, b2 = { 1, 1, 1L * SR, 3L * SR, 0, 3.f };

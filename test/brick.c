@@ -157,6 +157,14 @@ static void c_t1(void)
     check(v.used[0] && rms_track(0, 1.0, 4.0) > 0.05, "track 1 recorded");
     check(!v.playing && (long)v.pos == v.take_from && v.take_from >= 0, "A ends the take: stopped and back at its start, so B plays it back");
 }
+static void c_guide_closed(void) { EngineView v; engine_view(&v); check(!v.playing, "MENU on the deck: the guide, LEFT/RIGHT for each screen; B just closes it"); }
+static void c_eq(void)
+{
+    EngineView v; engine_view(&v);
+    int ok = 0;
+    for (int t = 0; t < NTRK; t++) if (fabsf(v.eq_hi[t] - 3.f) < .01f && v.eq_lo[t] == 0.f) ok = 1;
+    check(ok, "MIXER: a tap of Y chooses HIGH, Y + RIGHT three times: +3 DB");
+}
 static void c_armed(void)
 {
     EngineView v; engine_view(&v);
@@ -327,11 +335,12 @@ static const Step RUN1[] = {
     { 1.0, K_TAP, L_A, 0, NULL, NULL },
     { 1.3, K_SHOT, 0, 0, "02-empty-deck", NULL },
     { 1.5, K_TAP, L_L2, 0, NULL, NULL },                 /* to SETUP */
-    { 1.65, K_TAP, L_DOWN, 0, NULL, NULL }, { 1.75, K_TAP, L_DOWN, 0, NULL, NULL }, { 1.85, K_TAP, L_DOWN, 0, NULL, NULL },
-    { 1.95, K_TAP, L_DOWN, 0, NULL, NULL },
+    { 1.6, K_TAP, L_DOWN, 0, NULL, NULL }, { 1.7, K_TAP, L_DOWN, 0, NULL, NULL }, { 1.8, K_TAP, L_DOWN, 0, NULL, NULL },
+    { 1.9, K_TAP, L_DOWN, 0, NULL, NULL },
     { 2.0, K_CABLE, 1, 0, NULL, NULL },
-    { 2.05, K_TAP, L_DOWN, 0, NULL, NULL }, { 2.15, K_TAP, L_DOWN, 0, NULL, NULL },
-    { 2.3, K_TAP, L_A, 0, NULL, NULL },                  /* measure */
+    { 2.05, K_TAP, L_DOWN, 0, NULL, NULL }, { 2.15, K_TAP, L_DOWN, 0, NULL, NULL }, { 2.25, K_TAP, L_DOWN, 0, NULL, NULL },
+    { 2.35, K_TAP, L_DOWN, 0, NULL, NULL }, { 2.45, K_TAP, L_DOWN, 0, NULL, NULL },
+    { 2.6, K_TAP, L_A, 0, NULL, NULL },                  /* measure (the tenth row) */
     { 3.0, K_SHOT, 0, 0, "03-measuring", NULL },
     { 6.0, K_CHECK, 0, 0, NULL, c_cal },
     { 6.1, K_SHOT, 0, 0, "04-measured", NULL },
@@ -508,12 +517,30 @@ static const Step RUN1[] = {
     { 88.6, K_CHECK, 0, 0, NULL, c_awake },
     { 88.8, K_TAP, L_B, 0, NULL, NULL },
     { 89.0, K_TAP, L_MENU, 0, NULL, NULL },
-    { 89.3, K_TABS, 6, 0, NULL, NULL },                  /* SETUP: QUIT FERRIC (two rows down from POCKET MODE) */
-    { 89.9, K_TAP, L_DOWN, 0, NULL, NULL }, { 90.05, K_TAP, L_DOWN, 0, NULL, NULL },
-    { 90.3, K_TAP, L_A, 0, NULL, NULL },
-    { 90.5, K_SHOT, 0, 0, "26-quit", NULL },
-    { 90.7, K_TAP, L_A, 0, NULL, NULL },                 /* yes: it closes, saving first */
-    { 100.0, K_QUIT, 0, 0, NULL, NULL },
+    { 89.3, K_TAP, L_MENU, 0, NULL, NULL },              /* on the deck: what the buttons do */
+    { 89.5, K_SHOT, 0, 0, "27-guide-deck", NULL },
+    { 89.7, K_TAP, L_RIGHT, 0, NULL, NULL }, { 89.85, K_TAP, L_RIGHT, 0, NULL, NULL },
+    { 90.0, K_TAP, L_RIGHT, 0, NULL, NULL }, { 90.15, K_TAP, L_RIGHT, 0, NULL, NULL },
+    { 90.4, K_SHOT, 0, 0, "28-guide-mixer", NULL },
+    { 90.6, K_TAP, L_B, 0, NULL, NULL },                 /* closes it, and doesn't play */
+    { 90.9, K_CHECK, 0, 0, NULL, c_guide_closed },
+    { 91.1, K_TAP, L_SELECT, 0, NULL, NULL },            /* TAPE TOOLS */
+    { 91.3, K_SHOT, 0, 0, "29-tape-tools", NULL },
+    { 91.5, K_TAP, L_DOWN, 0, NULL, NULL },
+    { 91.7, K_TAP, L_A, 0, NULL, NULL },                 /* set the zero */
+    { 92.0, K_TABS, 4, 0, NULL, NULL },                  /* MIXER */
+    { 92.5, K_TAP, L_Y, 0, NULL, NULL },                 /* a tap of Y: the HIGH knob */
+    { 92.8, K_HOLD, L_Y, 1.0, NULL, NULL },
+    { 92.9, K_TAP, L_RIGHT, 0, NULL, NULL }, { 93.05, K_TAP, L_RIGHT, 0, NULL, NULL }, { 93.2, K_TAP, L_RIGHT, 0, NULL, NULL },
+    { 93.5, K_SHOT, 0, 0, "30-mixer-eq", NULL },
+    { 94.0, K_CHECK, 0, 0, NULL, c_eq },
+    { 94.2, K_TAP, L_MENU, 0, NULL, NULL },
+    { 94.6, K_TABS, 6, 0, NULL, NULL },                  /* SETUP: QUIT FERRIC (two rows down from POCKET MODE) */
+    { 95.2, K_TAP, L_DOWN, 0, NULL, NULL }, { 95.35, K_TAP, L_DOWN, 0, NULL, NULL },
+    { 95.6, K_TAP, L_A, 0, NULL, NULL },
+    { 95.8, K_SHOT, 0, 0, "26-quit", NULL },
+    { 96.0, K_TAP, L_A, 0, NULL, NULL },                 /* yes: it closes, saving first */
+    { 104.0, K_QUIT, 0, 0, NULL, NULL },
 };
 
 /* run 2 */
