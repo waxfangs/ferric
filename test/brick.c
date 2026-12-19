@@ -917,31 +917,36 @@ static void mash_end(void)
 
 /* the scripts were timed for a 0.4 s start; the intro now runs SPLASH_S (no presses, so it isn't skipped) */
 #define SPLASH_SHIFT (SPLASH_S - 0.4)
+static double until_shift;   /* pretend time spent waiting at K_UNTIL: the steps after it move on by this much */
+static double real_now(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return ts.tv_sec + ts.tv_nsec / 1e9; }
 static void run_script(void)
 {
     double t = (double)now_us / 1e6;
     if (run_no == 4 && !mash_done) {
         if (t >= MASH_SECS) mash_end(); else mash_step(t);
     }
-    while (step_i < nsteps && script[step_i].t + SPLASH_SHIFT <= t) {
+    while (step_i < nsteps && script[step_i].t + SPLASH_SHIFT + until_shift <= t) {
         const Step *s = &script[step_i];
         if (s->kind == K_UNTIL) {
-            static int waited;
-            if (!s->ready() && waited++ < 4000) break;      /* a few seconds of real time at most */
-            if (waited >= 4000) check(0, "waited too long for the other side");
-            waited = 0;
+            static double since;
+            if (since == 0) since = real_now();
+            int late = real_now() - since > 30.0;             /* 30 s of real time at most, however slow the machine */
+            if (!s->ready() && !late) break;
+            if (late) check(0, "waited too long for the other side");
+            since = 0;
+            until_shift = t - (s->t + SPLASH_SHIFT + until_shift);         /* what comes after is timed from here */
         }
         step_i++;
         switch (s->kind) {
         case K_UNTIL: break;
-        case K_TAP: button(s->arg, 1, (s->t + SPLASH_SHIFT)); button(s->arg, 0, (s->t + SPLASH_SHIFT) + 0.08); break;
-        case K_TABS: for (int k = 0; k < s->arg; k++) { button(L_R2, 1, (s->t + SPLASH_SHIFT) + 0.07 * k); button(L_R2, 0, (s->t + SPLASH_SHIFT) + 0.07 * k + 0.035); } break;
-        case K_HOLD: button(s->arg, 1, (s->t + SPLASH_SHIFT)); button(s->arg, 0, (s->t + SPLASH_SHIFT) + s->secs); break;
+        case K_TAP: button(s->arg, 1, (s->t + SPLASH_SHIFT + until_shift)); button(s->arg, 0, (s->t + SPLASH_SHIFT + until_shift) + 0.08); break;
+        case K_TABS: for (int k = 0; k < s->arg; k++) { button(L_R2, 1, (s->t + SPLASH_SHIFT + until_shift) + 0.07 * k); button(L_R2, 0, (s->t + SPLASH_SHIFT + until_shift) + 0.07 * k + 0.035); } break;
+        case K_HOLD: button(s->arg, 1, (s->t + SPLASH_SHIFT + until_shift)); button(s->arg, 0, (s->t + SPLASH_SHIFT + until_shift) + s->secs); break;
         case K_SHOT: save_shot(s->name); break;
         case K_CABLE: cable = s->arg; printf("  (cable %s)\n", cable ? "patched out to in" : "unplugged"); break;
         case K_PLAYER: player = s->arg; break;
         case K_CHECK: s->fn(); break;
-        case K_QUIT: { SDL_Event e; memset(&e, 0, sizeof(e)); e.type = SDL_QUIT; push((s->t + SPLASH_SHIFT), e); } break;
+        case K_QUIT: { SDL_Event e; memset(&e, 0, sizeof(e)); e.type = SDL_QUIT; push((s->t + SPLASH_SHIFT + until_shift), e); } break;
         case K_SAY: say_(s->name); break;
         case K_STICK: { SDL_Event e; memset(&e, 0, sizeof(e)); e.type = SDL_CONTROLLERAXISMOTION; e.caxis.axis = (Uint8)s->arg; e.caxis.value = (Sint16)(s->secs * 32767.0); push(s->t + SPLASH_SHIFT, e); } break;
         }
