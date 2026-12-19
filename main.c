@@ -621,6 +621,9 @@ static float *pvbuf;
 static int previewing;
 static double a_down_t;
 static int a_on_shelf;
+/* Y on the deck: tap mutes the chosen track, hold hears it alone (till let go) */
+static int y_on_deck, y_alone = -1;
+static void alone_off(void) { if (y_alone >= 0) { engine_set_solo(y_alone, 0); y_alone = -1; } }
 
 static void shelf_select_id(int id) { for (int i = 0; i < shelf_n; i++) if (shelf_list[i].id == id) shelf_sel = i; }
 
@@ -711,12 +714,12 @@ static const char *trk_name(int t)
 }
 
 /* the deck's TAPE TOOLS (SELECT) */
-enum { D_MUTE, D_PAN, D_ZERO, D_COPY, D_CUT, D_PASTE, D_BOUNCE, D_CLEAR, D_COUNT };
+enum { D_TAKES, D_PAN, D_ZERO, D_COPY, D_CUT, D_PASTE, D_BOUNCE, D_CLEAR, D_COUNT };
 static char dmenu_items[D_COUNT][48];
 static void dmenu_labels(void)
 {
     EngineView v; engine_view(&v);
-    snprintf(dmenu_items[D_MUTE], 48, "%s TRACK %d", v.mute[sel] ? "UNMUTE" : "MUTE", sel + 1);
+    snprintf(dmenu_items[D_TAKES], 48, "TAKES   < %s >", rec_mode == MODE_ADD ? "ADD ON TOP" : "REPLACE");
     {
         float p = v.pan[sel];
         const char *pn = p < -.75f ? "LEFT" : p < -.25f ? "HALF LEFT" : p > .75f ? "RIGHT" : p > .25f ? "HALF RIGHT" : "CENTRE";
@@ -734,7 +737,7 @@ static void dmenu_do(int m)
     EngineView v; engine_view(&v);
     double r = rate_d();
     switch (m) {
-    case D_MUTE: engine_set_mute(sel, !v.mute[sel]); say("TRACK %d %s", sel + 1, v.mute[sel] ? "ON" : "MUTED"); break;
+    case D_TAKES: break;   /* LEFT/RIGHT (or A) flip it */
     case D_ZERO: zero_pos = v.pos; say("ZERO AT %d:%04.1f. L1 JUMPS BACK TO IT", (int)(v.pos / r) / 60, fmod(v.pos / r, 60.0)); break;
     case D_COPY: case D_CUT: {
         if (v.loop_stage != 2) { say("SET A LOOP FIRST (START, THEN START AGAIN): IT MARKS WHAT TO %s", m == D_COPY ? "COPY" : "CUT"); break; }
@@ -871,13 +874,7 @@ static void tab_press(int b, double now)
             if (v.undo_track2 >= 0) say("%s %s ON TRACKS %d+%d", v.undo_is_redo ? "REDONE:" : "UNDONE:", v.undo_what, (v.undo_track < v.undo_track2 ? v.undo_track : v.undo_track2) + 1, (v.undo_track > v.undo_track2 ? v.undo_track : v.undo_track2) + 1);
             else say("%s %s ON TRACK %d", v.undo_is_redo ? "REDONE:" : "UNDONE:", v.undo_what, v.undo_track + 1);
             break;
-        case B_Y:
-            rec_mode = rec_mode == MODE_REPLACE ? MODE_ADD : MODE_REPLACE;
-            engine_set_rec_mode(rec_mode);
-            if (rec_mode == MODE_ADD) say("TAKES ADD ON TOP (OLD KEEPS %.0f%%)", add_keep * 100.f);
-            else say("TAKES REPLACE WHAT WAS THERE");
-            mark();
-            break;
+        case B_Y: y_on_deck = 1; break;   /* tap: mute, hold: alone (see held_buttons and release) */
         case B_START:
             engine_loop_mark();
             engine_view(&v);
@@ -1021,6 +1018,13 @@ static void press(int b)
             engine_set_pan(sel, p < -1.f ? -1.f : p > 1.f ? 1.f : p);
             mark();
         }
+        else if (dmenu_row == D_TAKES && (b == B_LEFT || b == B_RIGHT || b == B_A)) {
+            rec_mode = rec_mode == MODE_REPLACE ? MODE_ADD : MODE_REPLACE;
+            engine_set_rec_mode(rec_mode);
+            if (rec_mode == MODE_ADD) say("TAKES ADD ON TOP (OLD KEEPS %.0f%%)", add_keep * 100.f);
+            else say("TAKES REPLACE WHAT WAS THERE");
+            mark();
+        }
         else if (b == B_A && dmenu_row != D_PAN) { dmenu_open = 0; dmenu_do(dmenu_row); }
         else if (b == B_A) {}
         else dmenu_open = 0;
@@ -1070,6 +1074,17 @@ static void press(int b)
 static void release(int b)
 {
     held[b] = 0;
+    if (b == B_Y) {
+        int tap = y_on_deck && y_alone < 0 && !swallow[b] && tab == TAB_DECK;
+        y_on_deck = 0;
+        if (y_alone >= 0) { alone_off(); say("ALL TRACKS"); }
+        if (tap) {
+            EngineView v; engine_view(&v);
+            engine_set_mute(sel, !v.mute[sel]);
+            say("TRACK %d %s", sel + 1, v.mute[sel] ? "ON" : "MUTED");
+            mark();
+        }
+    }
     if (swallow[b]) { swallow[b] = 0; if (b == B_MENU) menu_t = 0; return; }
     if (b == B_A && a_on_shelf) {
         a_on_shelf = 0;
@@ -1094,6 +1109,13 @@ static void release(int b)
 static void held_buttons(double now)
 {
     if (pocket) return;
+    /* hold Y on the deck: the chosen track alone; Up/Down while holding moves it */
+    if (y_on_deck && held[B_Y] && tab == TAB_DECK && now - held_t[B_Y] > 0.3 && y_alone != sel) {
+        alone_off();
+        engine_set_solo(sel, 1); y_alone = sel;
+        say("TRACK %d ALONE: LET GO OF Y FOR ALL", sel + 1);
+    }
+    if (y_alone >= 0 && (!held[B_Y] || tab != TAB_DECK)) { alone_off(); y_on_deck = 0; }
     if (a_on_shelf && held[B_A] && !previewing && tab == TAB_SHELF && now - a_down_t > 0.45) { preview_start(); if (!previewing) a_on_shelf = 0; }
     /* wind while L1/R1 are held */
     if (!shuttling && tab == TAB_DECK) {

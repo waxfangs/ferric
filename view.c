@@ -953,10 +953,10 @@ static void guide(const UiState *u)
             { "B", "PLAY / STOP. ARMED: PLAY ALONG. TAKES REWIND WHEN DONE" },
             { "X", "UNDO THE LAST THING (AGAIN TO REDO)" },
             { "START", "AT THE START, THEN AT THE END: IT LOOPS" },
-            { "Y", "TAKES REPLACE, OR ADD ON TOP (FOR LAYERING)" },
+            { "Y", "TAP: MUTE THE TRACK.  HOLD: HEAR IT ALONE" },
             { "L1/R1", "TAP TO JUMP (START, ZERO, LOOP, END), HOLD TO WIND" },
             { "RIGHT STICK", "SCRUB THE TAPE: A NUDGE CREEPS, ALL THE WAY WINDS" },
-            { "SELECT", "TAPE TOOLS: MUTE, PAN, ZERO, COPY, PASTE, BOUNCE, CLEAR" },
+            { "SELECT", "TAPE TOOLS: TAKES REPLACE/ADD, PAN, ZERO, COPY, PASTE..." },
             { "L2/R2", "BENCH, SHELF, SETUP" },
             { "MENU", "THIS GUIDE, ON ANY SCREEN.  HOLD: QUIT" },
         };

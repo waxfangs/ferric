@@ -36,11 +36,14 @@ A             arm that track: the tape waits. Play, and it records from your fir
               punches in, in time.) A again before playing: not armed.
               In a loop, A ends the take and it keeps going round for the next layer.
 X             undo the last thing: a take, a paste, a bounce... (again to redo)
-Y             takes REPLACE what was there, or ADD on top (sound on sound)
+Y             tap: mute (or unmute) that track.
+              hold: hear that track alone; let go and they're all back.
+              (Up/Down while holding Y hears another track alone.)
 START         loop: press at the start, press at the end, it loops. Again: loop off.
-              You can keep recording while it loops, and add layers with Y.
+              You can keep recording while it loops, and add layers (TAKES ADD ON TOP).
 SELECT        TAPE TOOLS:
-                MUTE the track
+                TAKES: REPLACE what was there, or ADD ON TOP (sound on sound).
+                  Left/Right (or A) flips it. The DECK shows which.
                 PAN it: Left/Right, from LEFT through CENTRE to RIGHT
                 SET THE ZERO HERE (like the counter's zero return: L1 stops there)
                 COPY / CUT THE LOOP: the stretch between the loop points, on the

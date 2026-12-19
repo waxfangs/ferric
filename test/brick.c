@@ -292,7 +292,7 @@ static void c_t3(void)
     double a = (double)v.loop_in / SR + 0.1, b = (double)v.loop_out / SR - 0.1;
     check(v.used[2] && rms_track(2, a, b) > 0.05, "track 3 layered inside the loop");
     check(rms_track(2, (double)v.loop_out / SR + 0.2, (double)v.loop_out / SR + 1.0) < 0.002, "nothing spilled past the loop");
-    check(v.rec_mode == MODE_ADD, "Y switched takes to add-on");
+    check(v.rec_mode == MODE_ADD, "TAPE TOOLS > TAKES switched to ADD ON TOP");
 }
 static void c_undo(void) { check(rms_track(2, 0, 6) == 0.0, "X: the layered take is undone"); }
 static void c_redo(void) { check(rms_track(2, 1, 5) > 0.02, "X again: it's back"); }
@@ -379,6 +379,11 @@ static void c_dpad_nobend(void)
     for (int t = 0; t < NTRK; t++) m = fmaxf(m, fabsf(v.bend[t]));
     check(m < .01f, "BENCH, d-pad Up held (and reported as the left stick too): no bend");
 }
+static int count_of(const int *a) { int n = 0; for (int t = 0; t < NTRK; t++) n += a[t] != 0; return n; }
+static void c_y_muted(void) { EngineView v; engine_view(&v); check(count_of(v.mute) == 1, "Y on the deck: the chosen track is muted"); }
+static void c_y_unmuted(void) { EngineView v; engine_view(&v); check(count_of(v.mute) == 0, "Y again: it's back on"); }
+static void c_y_alone(void) { EngineView v; engine_view(&v); check(count_of(v.solo) == 1 && count_of(v.mute) == 0, "hold Y: that track alone (and nothing gets muted)"); }
+static void c_y_all(void) { EngineView v; engine_view(&v); check(count_of(v.solo) == 0 && count_of(v.mute) == 0, "let go of Y: all the tracks again"); }
 static void c_imported(void) { EngineView v; engine_view(&v); check(v.used[3] && rms_track(3, 0.5, 3) > 0.01, "SETUP > BRING IN A WAV: the mixdown is on track 4"); }
 static void c_unimported(void) { EngineView v; engine_view(&v); check(!v.used[3], "X on the deck takes it off again"); }
 static void c_copied(void)
@@ -569,7 +574,9 @@ static const Step RUN1[] = {
     { 26.0, K_TAP, L_START, 0, NULL, NULL },             /* loop IN */
     { 28.5, K_TAP, L_START, 0, NULL, NULL },             /* loop OUT */
     { 28.7, K_CHECK, 0, 0, NULL, c_loop },
-    { 28.9, K_TAP, L_Y, 0, NULL, NULL },                 /* add on */
+    { 28.75, K_TAP, L_SELECT, 0, NULL, NULL },           /* TAPE TOOLS: TAKES is the top row... */
+    { 28.87, K_TAP, L_RIGHT, 0, NULL, NULL },            /* ...ADD ON TOP */
+    { 28.99, K_TAP, L_SELECT, 0, NULL, NULL },           /* closed */
     { 29.1, K_TAP, L_DOWN, 0, NULL, NULL },
     { 29.3, K_TAP, L_A, 0, NULL, NULL },                 /* layer on track 3 */
     { 31.0, K_SHOT, 0, 0, "06-looping-layering", NULL },
@@ -651,6 +658,13 @@ static const Step RUN1[] = {
     { 62.3, K_CHECK, 0, 0, NULL, c_scrub },
     { 62.35, K_STICK, SDL_CONTROLLER_AXIS_RIGHTX, 0, NULL, NULL },
     { 62.5, K_CHECK, 0, 0, NULL, c_scrub_off },
+    { 62.7, K_TAP, L_Y, 0, NULL, NULL },                 /* Y on the deck: mute */
+    { 63.0, K_CHECK, 0, 0, NULL, c_y_muted },
+    { 63.1, K_TAP, L_Y, 0, NULL, NULL },                 /* again: back on */
+    { 63.4, K_CHECK, 0, 0, NULL, c_y_unmuted },
+    { 63.5, K_HOLD, L_Y, 1.0, NULL, NULL },              /* hold: that track alone */
+    { 64.2, K_CHECK, 0, 0, NULL, c_y_alone },
+    { 64.8, K_CHECK, 0, 0, NULL, c_y_all },
     { 76.6, K_TAP, L_DOWN, 0, NULL, NULL }, { 76.8, K_TAP, L_DOWN, 0, NULL, NULL },   /* track 4 */
     { 76.95, K_TAP, L_L1, 0, NULL, NULL }, { 77.1, K_TAP, L_L1, 0, NULL, NULL },   /* back to the start */
     { 77.2, K_TABS, 3, 0, NULL, NULL },                  /* SETUP */
