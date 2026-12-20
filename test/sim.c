@@ -630,16 +630,6 @@ int main(int argc, char **argv)
     u.setup_row = 3;
     u.setup_help = "PATCH A CABLE FROM THE ADAPTER'S OUTPUT TO ITS INPUT, TURN THE VOLUME UP, THEN PRESS A. FERRIC CLICKS SIX TIMES AND LISTENS FOR THEM COMING BACK, SO TAKES LAND EXACTLY IN TIME.";
     u.tab = TAB_SETUP; shot(shots, "4-setup", &u, fb);
-    /* the Wi-Fi page: waiting, a download going, and no Wi-Fi */
-    u.send_open = 1; u.send_url = "http://192.168.100.24:8080/k7m2x"; u.send_msg = ""; u.send_files = 7;
-    shot(shots, "4b-send-waiting", &u, fb);
-    u.send_seen = 1; u.send_going = 1; snprintf(u.send_name, sizeof(u.send_name), "%s", "STATIC GARDEN track 2.wav"); u.send_part = .4f;
-    shot(shots, "4c-send-sending", &u, fb);
-    u.send_going = 0; u.send_sent = 3; snprintf(u.send_last, sizeof(u.send_last), "%s", "0001-STATIC-GARDEN.wav");
-    shot(shots, "4d-send-sent", &u, fb);
-    u.send_url = ""; u.send_sent = 0; u.send_seen = 0;
-    shot(shots, "4e-send-no-wifi", &u, fb);
-    u.send_open = 0;
     u.tab = TAB_DECK; u.confirm = "BOUNCE THE OTHER TRACKS ONTO TRACK 3? START AGAIN TO DO IT";
     shot(shots, "5-confirm", &u, fb);
     {   /* a few moments of the intro, and the icon */

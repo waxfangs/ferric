@@ -121,19 +121,7 @@ BRING IN A WAV  WAV (8/16/24/32-bit or float) and AIFF files from bring-in/ (and
               mixdowns); stereo is mixed to mono, any sample rate:
               Left/Right chooses, A lays it on the track chosen on the DECK from
               where the tape is. X on the DECK undoes it.
-SEND OVER WI-FI  A: a code to scan with your iPad or phone's camera (same Wi-Fi;
-              a phone's hotspot works anywhere). The page lists your mixdowns,
-              and each tape's tracks as WAVs: tap Download and it
-              lands in the Files app. It only exists while that screen is open,
-              only sends, and nothing goes out to the internet. B closes it, Y
-              looks through the card again. (Mix a tape down first for one stereo
-              file: SHELF, SELECT.)
-              RECEIVING: off every time the screen opens. Press X, then X again to
-              confirm, and the page gets an upload button: send a WAV or AIFF from
-              your iPad and it becomes a new tape with the sound on track 1, ready
-              to edit (long ones are cut to LONGEST TAPE). X turns it off; closing
-              the screen turns it off. While it's on, anyone on the Wi-Fi with the
-              code can send. MP3 and M4A can't be read: export a WAV or AIFF first.
+              Moving files on and off the Brick is DROP's job, not FERRIC's.
 POCKET MODE   A: the screen goes dark and the buttons lock; everything keeps
               running. Hold L1 + R1 together to wake it.
 LOOK          how FERRIC looks: PORTA ONE (charcoal), PORTASTUDIO (cream),
@@ -150,6 +138,5 @@ If something goes wrong, ferric-log.txt and launch-log.txt in this folder say wh
 FOR TINKERING
 make sim     the tape machine on a PC: timing, loops, undo, saving, every screen
 make brick   the whole app on a pretend Brick: a first session, a second launch,
-             a run with no adapter that records until the tape is full, and a
-             run receiving a WAV over the Wi-Fi page
+             and a run with no adapter that records until the tape is full
 Both run on every push (GitHub Actions) before the Brick build.

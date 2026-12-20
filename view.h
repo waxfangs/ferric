@@ -54,18 +54,6 @@ typedef struct {
     float zoom;                         /* the DECK's zoom: 1 the whole tape (0 counts as 1) */
     int dmenu_open, dmenu_row, dmenu_n; /* the deck's TAPE TOOLS */
     const char *dmenu_items[8];
-    /* SETUP > SEND: the Wi-Fi page */
-    int send_open;
-    const char *send_url;               /* "" while there's no Wi-Fi */
-    const char *send_msg;               /* why it isn't on, if it isn't */
-    int send_files, send_seen, send_going, send_sent;
-    char send_name[96]; float send_part;    /* a download in progress */
-    char send_last[96];
-    /* ...and receiving (X there; off unless turned on) */
-    int send_recv_on, send_recv_going, send_recv_n;
-    char send_recv_name[96]; float send_recv_part;
-    const char *send_recv_msg;          /* what happened with the last file (the Brick's words) */
-    int send_recv_bad;
 } UiState;
 
 #define NLOOKS 4

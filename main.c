@@ -11,7 +11,6 @@
 #include <time.h>
 #include <dirent.h>
 #include <sys/stat.h>
-#include "send.h"
 #include "volkeys.h"
 #include "decode.h"
 #include "audio.h"
@@ -282,160 +281,10 @@ static void load_pad(void)
     nlog("pad.cfg: %d controls", n);
 }
 
-/* ---------- sending over Wi-Fi ---------- */
-static int send_open;
-static char recv_msg[160];       /* what the Wi-Fi screen says about the last file received */
-static int recv_bad;
-static char send_err[100];
-static int send_files;
-typedef struct { char name[96]; long long size; time_t when; } MixFile;
-
-static int mix_newest(const void *a, const void *b) { const MixFile *x = a, *y = b; return x->when < y->when ? 1 : x->when > y->when ? -1 : 0; }
-
-/* what's on offer: the mixdowns (and taped output), then each tape's tracks */
-static void send_offer(void)
-{
-    send_list_begin();
-    send_files = 0;
-    static MixFile mix[256];
-    int n = 0;
-    DIR *d = opendir("mixdowns");
-    struct dirent *e;
-    while (d && n < 256 && (e = readdir(d))) {
-        size_t l = strlen(e->d_name);
-        char p[300]; struct stat st;
-        if (l < 5 || strcasecmp(e->d_name + l - 4, ".wav") || l >= sizeof(mix[0].name) || strstr(e->d_name, ".tmp")) continue;
-        snprintf(p, sizeof(p), "mixdowns/%s", e->d_name);
-        if (stat(p, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 44) continue;
-        snprintf(mix[n].name, sizeof(mix[n].name), "%s", e->d_name);
-        mix[n].size = st.st_size; mix[n].when = st.st_mtime; n++;
-    }
-    if (d) closedir(d);
-    qsort(mix, (size_t)n, sizeof(mix[0]), mix_newest);
-    for (int i = 0; i < n; i++) {
-        char p[300]; snprintf(p, sizeof(p), "mixdowns/%s", mix[i].name);
-        send_list_add(SEND_MIX, p, mix[i].name, "", mix[i].size, mix[i].when);
-        send_files++;
-    }
-    refresh_shelf();
-    for (int i = 0; i < shelf_n; i++)
-        for (int t = 0; t < NTRK; t++) {
-            if (!(shelf_list[i].used & (1 << t))) continue;
-            char p[300], nm[96], note[40]; struct stat st;
-            snprintf(p, sizeof(p), "tapes/tape-%04d/t%d.wav", shelf_list[i].id, t + 1);
-            if (stat(p, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 44) continue;
-            snprintf(nm, sizeof(nm), "%s track %d.wav", shelf_list[i].name, t + 1);
-            for (char *c = nm; *c; c++) if (!((*c >= 'A' && *c <= 'Z') || (*c >= 'a' && *c <= 'z') || (*c >= '0' && *c <= '9') || *c == ' ' || *c == '.' || *c == '-')) *c = '-';
-            long secs = shelf_list[i].rate > 0 ? shelf_list[i].len / shelf_list[i].rate : 0;
-            snprintf(note, sizeof(note), "%ld:%02ld LONG", secs / 60, secs % 60);
-            send_list_add(SEND_TRACK, p, nm, note, st.st_size, st.st_mtime);
-            send_files++;
-        }
-    send_list_end();
-}
-
-static void send_begin(void)
-{
-    save_now();
-    store_wait();   /* everything on the card first, so what's offered is what's on the tape */
-    send_open = 1; send_err[0] = 0; recv_msg[0] = 0; recv_bad = 0;
-    send_offer();
-    if (!send_start(send_err, sizeof(send_err))) nlog("send: %s", send_err);
-}
-
-static void send_end(void)
-{
-    if (send_on()) send_stop();     /* receiving goes back to off with it */
-    send_open = 0;
-}
-
-/* ---------- receiving from the iPad (only while SEND's X has turned it on) ---------- */
-static int upload_ok(const unsigned char *head, int n, char *why, int whyn)
-{
-    int k = dec_kind(head, n);
-    if (k == KIND_WAV || k == KIND_AIFF) return 1;
-    if (k == KIND_MP3 || k == KIND_M4A)
-        snprintf(why, (size_t)whyn, "That is an %s. FERRIC reads WAV and AIFF: export it from your app as one of those, then send that.", k == KIND_MP3 ? "MP3" : "M4A");
-    else snprintf(why, (size_t)whyn, "FERRIC reads WAV and AIFF files, and that doesn't look like one.");
-    return 0;
-}
-
-/* a file's name as a tape's name: capitals, no extension, short */
-static void tape_name_from(const char *file, char *out, int n)
-{
-    int o = 0;
-    for (const char *p = file; *p && o < n - 1; p++) {
-        if (*p == '.' && (!strcasecmp(p, ".wav") || !strcasecmp(p, ".aif") || !strcasecmp(p, ".aiff"))) break;
-        char c = *p;
-        if (c >= 'a' && c <= 'z') c = (char)(c - 32);
-        if (!((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == ' ' || c == '-' || c == '.')) c = '-';
-        if (c == ' ' && (o == 0 || out[o - 1] == ' ')) continue;
-        out[o++] = c;
-    }
-    while (o > 0 && (out[o - 1] == ' ' || out[o - 1] == '-' || out[o - 1] == '.')) o--;
-    out[o] = 0;
-}
-
-/* a finished upload becomes a new tape with the sound on track 1, ready to edit */
-static void take_upload(const SendUpload *up)
-{
-    recv_msg[0] = 0;
-    char nm[32];
-    tape_name_from(up->name, nm, sizeof(nm));
-    int err;
-    Dec *d = dec_open(up->path, &err);
-    if (!d) {
-        snprintf(recv_msg, sizeof(recv_msg), "COULDN'T USE %.36s: %s", nm[0] ? nm : "THAT FILE", err == DEC_UNSUPPORTED ? "A KIND OF SOUND IT CAN'T READ" : "NOT A WHOLE WAV OR AIFF");
-        recv_bad = 1;
-        send_receive_done(0, err == DEC_UNSUPPORTED ? "FERRIC can't read that kind of sound. Use a WAV (8, 16, 24 or 32-bit, or float) or an AIFF."
-                                                    : "FERRIC couldn't read that file. Is it a whole WAV or AIFF?");
-        remove(up->path);
-        nlog("received %s: can't read it (%d)", up->name, err);
-        return;
-    }
-    long frames = dec_frames(d);
-    int rate = dec_rate(d);
-    dec_close(d);
-    EngineView v; engine_view(&v);
-    if (frames <= 0) {
-        snprintf(recv_msg, sizeof(recv_msg), "COULDN'T USE %.36s: NO SOUND IN IT", nm[0] ? nm : "THAT FILE");
-        recv_bad = 1;
-        send_receive_done(0, "There's no sound in that file.");
-        remove(up->path);
-        return;
-    }
-    double secs = (double)frames / rate, room = (double)v.cap / v.rate;
-    if (v.rec_track >= 0) engine_finish_take();
-    new_tape();                                      /* what's in the deck is saved first */
-    long got = store_import(up->path, 0, 0);
-    remove(up->path);
-    if (got <= 0) {
-        snprintf(recv_msg, sizeof(recv_msg), "COULDN'T USE %.36s", nm[0] ? nm : "THAT FILE");
-        recv_bad = 1;
-        send_receive_done(0, "The Brick couldn't read that file.");
-        nlog("received %s: import gave %ld", up->name, got);
-        return;
-    }
-    if (nm[0]) snprintf(cur.name, sizeof(cur.name), "%s", nm);
-    sel = 0; tab = TAB_DECK;
-    save_now();
-    store_wait();
-    send_offer();                                    /* the new tape's track is on offer too */
-    char reply[200];
-    int whole = secs <= room;
-    snprintf(reply, sizeof(reply), "Got it. It's a new tape on the Brick, \"%s\", with the sound on track 1 (%d:%02d)%s", cur.name, (int)(got / v.rate) / 60, (int)(got / v.rate) % 60,
-             whole ? "." : ". Only the first part fit: SETUP > LONGEST TAPE on the Brick gives tapes more room.");
-    snprintf(recv_msg, sizeof(recv_msg), "GOT %.30s: A NEW TAPE, SOUND ON TRACK 1 (%d:%02d)%s", cur.name, (int)(got / v.rate) / 60, (int)(got / v.rate) % 60, whole ? "" : ", THE FIRST PART ONLY");
-    recv_bad = 0;
-    send_receive_done(1, reply);
-    nlog("received %s: tape %d '%s', %.1f s%s", up->name, cur.id, cur.name, (double)got / v.rate, whole ? "" : " (cut to fit)");
-    say("%s IS A NEW TAPE: TRACK 1", cur.name);
-}
-
 /* ---------- setup ---------- */
-enum { S_GAIN, S_MONITOR, S_INPUTS, S_RECORD, S_TRIGGER, S_SILENCE, S_CLICK, S_TEMPO, S_SNAP, S_LATENCY, S_MEASURE, S_KEEP, S_OUTPUT, S_LEVEL, S_LONGEST, S_IMPORT, S_SEND, S_POCKET, S_LOOK, S_GUIDE, S_QUIT, S_ADVANCED, S_COUNT };
+enum { S_GAIN, S_MONITOR, S_INPUTS, S_RECORD, S_TRIGGER, S_SILENCE, S_CLICK, S_TEMPO, S_SNAP, S_LATENCY, S_MEASURE, S_KEEP, S_OUTPUT, S_LEVEL, S_LONGEST, S_IMPORT, S_POCKET, S_LOOK, S_GUIDE, S_QUIT, S_ADVANCED, S_COUNT };
 static const char *SETUP_NAMES[S_COUNT] = { "INPUT GAIN", "HEAR THE INPUT", "INPUTS", "A ON THE DECK", "SOUND STARTS A TAKE AT", "STOP AFTER SILENCE", "CLICK", "TEMPO", "SNAP TO THE BEAT", "LATENCY", "MEASURE LATENCY", "ADD-ON TAKES KEEP",
-                                            "OUTPUT", "LEVEL", "LONGEST TAPE", "BRING IN A WAV", "SEND OVER WI-FI", "POCKET MODE", "LOOK", "QUICK GUIDE", "QUIT FERRIC", "ADVANCED" };
+                                            "OUTPUT", "LEVEL", "LONGEST TAPE", "BRING IN A WAV", "POCKET MODE", "LOOK", "QUICK GUIDE", "QUIT FERRIC", "ADVANCED" };
 static const char *SETUP_HELP[S_COUNT] = {
     "HOW LOUD YOUR SYNTH COMES IN. WATCH THE IN METER ON THE DECK: LOUD, BUT NOT RED.",
     "ALWAYS: YOUR SYNTH IS HEARD THROUGH THE BRICK ALL THE TIME. WHILE RECORDING: ONLY DURING A TAKE. OFF: IF YOU HEAR IT ANOTHER WAY (A MIXER).",
@@ -453,7 +302,6 @@ static const char *SETUP_HELP[S_COUNT] = {
     "THE OVERALL VOLUME. THROUGH A USB ADAPTER, THE BRICK'S VOLUME BUTTONS TURN THIS TOO.",
     "HOW MUCH ROOM EACH TAPE HAS. LONGER TAPES USE MORE MEMORY. TAKES EFFECT THE NEXT TIME FERRIC OPENS.",
     "PUT WAV OR AIFF FILES IN THE BRING-IN FOLDER (YOUR MIXDOWNS ARE LISTED TOO). LEFT/RIGHT CHOOSES ONE, A LAYS IT ON THE TRACK CHOSEN ON THE DECK, FROM WHERE THE TAPE IS. X ON THE DECK UNDOES IT.",
-    "PRESS A: A SCAN-ME CODE FOR YOUR IPAD OR PHONE ON THE SAME WI-FI. DOWNLOAD YOUR MIXDOWNS AND EACH TAPE'S TRACKS (WAV). ONLY OPEN WHILE THAT SCREEN IS UP. X THEN X AGAIN: THE PAGE CAN SEND A WAV OR AIFF TO THE BRICK AS A NEW TAPE.",
     "PRESS A: THE SCREEN GOES DARK AND THE BUTTONS LOCK, SO A LONG TAKE IN A BAG OR POCKET IS SAFE. EVERYTHING KEEPS RUNNING. HOLD L1 + R1 TOGETHER TO WAKE IT.",
     "HOW FERRIC LOOKS: PORTA ONE (CHARCOAL), PORTASTUDIO (CREAM), CYANOTYPE (BLUEPRINT BLUE) OR OXIDE (AMBER GLOW). LEFT/RIGHT CHANGES IT AT ONCE AND FERRIC REMEMBERS.",
     "PRESS A FOR THE ONE-PAGE GUIDE TO THE BUTTONS.",
@@ -464,7 +312,7 @@ static int setup_row = S_INPUTS, setup_pos;   /* setup_row: which setting; setup
 /* grouped: recording, timing, the tape, the sound out, FERRIC itself */
 static const int SETUP_ORDER[S_COUNT] = { S_INPUTS, S_GAIN, S_MONITOR, S_TRIGGER,
                                           S_CLICK, S_TEMPO, S_SNAP, S_MEASURE,
-                                          S_IMPORT, S_SEND,
+                                          S_IMPORT,
                                           S_OUTPUT, S_LEVEL,
                                           S_POCKET, S_LOOK, S_GUIDE,
                                           S_ADVANCED, S_RECORD, S_SILENCE, S_KEEP, S_LATENCY, S_LONGEST,
@@ -507,7 +355,6 @@ static void setup_value(int i, char *o, int n)
     case S_LEVEL: snprintf(o, (size_t)n, "%+.0f DB", level_db); break;
     case S_LONGEST: snprintf(o, (size_t)n, "%d MIN", max_minutes); break;
     case S_IMPORT: snprintf(o, (size_t)n, "%.38s", nwavs ? strchr(wavs[wav_sel], '/') + 1 : "NONE FOUND"); break;
-    case S_SEND: snprintf(o, (size_t)n, "PRESS A"); break;
     case S_POCKET: snprintf(o, (size_t)n, "PRESS A"); break;
     case S_LOOK: snprintf(o, (size_t)n, "%s", LOOK_NAMES[look]); break;
     case S_ADVANCED: snprintf(o, (size_t)n, "%s", adv_open ? "SHOWN" : "HIDDEN"); break;
@@ -560,7 +407,7 @@ static void setup_change(int dir)
 }
 
 /* ---------- asking before something big ---------- */
-enum { C_NONE, C_BOUNCE, C_CLEAR, C_ERASE, C_PRINT, C_MIX, C_QUIT, C_RECEIVE };
+enum { C_NONE, C_BOUNCE, C_CLEAR, C_ERASE, C_PRINT, C_MIX, C_QUIT };
 static int confirm_what, confirm_btn;
 static int print_trk;   /* the track a confirmed PRINT lays down */
 static double confirm_t;
@@ -597,8 +444,6 @@ static void do_confirmed(void)
         say("TRACK %d CLEARED (X ON THE DECK TO UNDO)", sel + 1);
     } else if (w == C_QUIT) {
         running = 0;
-    } else if (w == C_RECEIVE) {
-        if (send_open && send_on()) { send_receive_set(1, upload_ok); recv_msg[0] = 0; say("RECEIVING IS ON: THE PAGE CAN SEND FILES (X TURNS IT OFF)"); }
     } else if (w == C_MIX && shelf_sel < shelf_n) {
         if (!load_tape(shelf_list[shelf_sel].id)) { say("CAN'T READ THAT TAPE"); return; }
         save_now();
@@ -976,12 +821,11 @@ static void tab_press(int b, double now)
         switch (b) {
         case B_UP: setup_pos = (setup_pos + setup_nvis - 1) % setup_nvis; setup_row = SETUP_ORDER[setup_vis[setup_pos]]; break;
         case B_DOWN: setup_pos = (setup_pos + 1) % setup_nvis; setup_row = SETUP_ORDER[setup_vis[setup_pos]]; break;
-        case B_LEFT: case B_RIGHT: if (setup_row != S_MEASURE && setup_row != S_GUIDE && setup_row != S_QUIT && setup_row != S_SEND) setup_change(b == B_RIGHT ? 1 : -1); break;
+        case B_LEFT: case B_RIGHT: if (setup_row != S_MEASURE && setup_row != S_GUIDE && setup_row != S_QUIT) setup_change(b == B_RIGHT ? 1 : -1); break;
         case B_A:
             if (setup_row == S_MEASURE) { engine_set_monitor(MON_OFF); engine_calibrate(); say("LISTENING FOR THE CLICKS..."); }
             if (setup_row == S_ADVANCED) setup_change(1);
             if (setup_row == S_GUIDE) { guide_open = 1; guide_page = 0; }
-            if (setup_row == S_SEND) send_begin();
             if (setup_row == S_QUIT) ask(C_QUIT, B_A, "CLOSE FERRIC? A AGAIN (YOUR TAPE IS SAVED)");
             if (setup_row == S_POCKET) { pocket = 1; swallow[b] = 1; }
             if (setup_row == S_IMPORT) {
@@ -1010,22 +854,6 @@ static void press(int b)
     if (pocket) {   /* locked: only L1 + R1 together wakes it */
         swallow[b] = 1;
         if (held[B_L1] && held[B_R1]) { pocket = 0; say("AWAKE"); }
-        return;
-    }
-    if (send_open) {   /* the Wi-Fi screen: B closes it, Y looks through the card again, X lets the page send files here */
-        swallow[b] = 1;
-        if (confirm_what == C_RECEIVE) {
-            if (b == confirm_btn && now - confirm_t < 4.0) { do_confirmed(); return; }
-            confirm_what = C_NONE;
-            if (b != B_B && b != B_MENU) return;   /* any other button: never mind */
-        }
-        if (b == B_B || b == B_MENU) send_end();
-        else if (b == B_Y) { send_offer(); }
-        else if (b == B_X) {
-            if (send_receive_on()) { send_receive_set(0, NULL); say("RECEIVING IS OFF: THE PAGE ONLY SENDS AGAIN"); }
-            else if (send_on()) ask(C_RECEIVE, B_X, "LET THE PAGE SEND FILES TO THE BRICK? X AGAIN TO TURN IT ON");
-            else say("NO WI-FI YET");
-        }
         return;
     }
     if (menu_open) {
@@ -1164,7 +992,7 @@ static void sticks(double dt)
 {
     static int scrubbing;
     static float bend;
-    int quiet = pocket || send_open || guide_open || menu_open || dmenu_open || cal_guard;
+    int quiet = pocket || guide_open || menu_open || dmenu_open || cal_guard;
     float rx = stick[2];
     if (fabsf(rx) < 0.2f || quiet) rx = 0.f;
     else rx = (rx > 0.f ? 1.f : -1.f) * (fabsf(rx) - 0.2f) / 0.8f;
@@ -1424,8 +1252,6 @@ int main(int argc, char **argv)
         EngineView v;
         engine_view(&v);
 
-        /* a file sent from the iPad becomes a tape */
-        if (send_open && send_on()) { SendUpload up; if (send_receive_take(&up)) { take_upload(&up); engine_view(&v); } }
         {
             static int pair_applied = -1;
             int want = pair_in;
@@ -1508,19 +1334,6 @@ int main(int argc, char **argv)
         u.in_ok = as.in_ok;
         u.saving = store_busy();
         u.guide_open = guide_open;
-        if (send_open) {
-            SendState ss; send_state(&ss);
-            u.send_open = 1; u.send_url = send_on() ? send_url(now) : ""; u.send_msg = send_err; u.send_files = send_files;
-            u.send_seen = ss.seen; u.send_going = ss.going; u.send_sent = ss.sent;
-            snprintf(u.send_name, sizeof(u.send_name), "%s", ss.now[0].name); u.send_part = ss.now[0].part;
-            snprintf(u.send_last, sizeof(u.send_last), "%s", ss.last);
-        }
-        if (send_open) {
-            SendState ss; send_state(&ss);
-            u.send_recv_on = ss.recv_on; u.send_recv_going = ss.recv_going; u.send_recv_n = ss.recv_n; u.send_recv_part = ss.recv_part;
-            snprintf(u.send_recv_name, sizeof(u.send_recv_name), "%s", ss.recv_name);
-            u.send_recv_msg = ss.recv_going ? "" : recv_msg; u.send_recv_bad = recv_bad;
-        }
         u.first_time = !seen_guide;
         u.latency_guessed = latency_guessed;
         u.pocket = pocket;
@@ -1555,7 +1368,6 @@ int main(int argc, char **argv)
     save_state();
     engine_duck(1);
     SDL_Delay(40);
-    send_end();
     audio_stop();
     if (pad) SDL_GameControllerClose(pad);
     if (joy) SDL_JoystickClose(joy);

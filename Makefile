@@ -8,7 +8,7 @@ CFLAGS += -mcpu=cortex-a53
 endif
 
 CORE = engine.c store.c log.c decode.c
-SRC  = main.c audio.c view.c draw.c battery.c platform.c send.c qr.c volkeys.c $(CORE)
+SRC  = main.c audio.c view.c draw.c battery.c platform.c volkeys.c $(CORE)
 HDR  = $(wildcard *.h)
 
 ferric: $(SRC) $(HDR)
@@ -22,7 +22,7 @@ trimui: ferric
 
 # PC-only: a whole session through the real code (no SDL needed): timing, loops, undo, saving, screens
 sim: test/sim.c $(CORE) view.c draw.c $(HDR)
-> $(CC) $(CFLAGS) -o sim test/sim.c $(CORE) view.c draw.c qr.c -lm -lpthread && ./sim shots
+> $(CC) $(CFLAGS) -o sim test/sim.c $(CORE) view.c draw.c -lm -lpthread && ./sim shots
 
 # PC-only: the real app, buttons and all, on a pretend Brick (no SDL needed).
 # A scripted first session (guide, measuring, recording, looping, bounce, shelf),
@@ -33,7 +33,6 @@ brick: test/brick.c test/sdl/SDL.h $(SRC) $(HDR)
 > FERRIC_RUN=1 FERRIC_SHOTS=shots ./brick > brick-run1.txt; s=$$?; grep -E "^  (ok|FAIL)|^run|measured|lines up" brick-run1.txt; [ $$s -eq 0 ]
 > FERRIC_RUN=2 FERRIC_SHOTS=shots ./brick > brick-run2.txt; s=$$?; grep -E "^  (ok|FAIL)|^run" brick-run2.txt; [ $$s -eq 0 ]
 > FERRIC_RUN=3 FERRIC_SHOTS=shots ./brick > brick-run3.txt; s=$$?; grep -E "^  (ok|FAIL)|^run" brick-run3.txt; [ $$s -eq 0 ]
-> FERRIC_RUN=5 FERRIC_SHOTS=shots ./brick > brick-run5.txt; s=$$?; grep -E "^  (ok|FAIL)|^run" brick-run5.txt; [ $$s -eq 0 ]
 
 # PC-only: the button-mashing run, built with the address and undefined-behaviour checkers.
 # 20 pretend minutes of random presses; the sound must stay finite and nothing may crash.
