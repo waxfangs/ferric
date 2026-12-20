@@ -362,7 +362,12 @@ static void c_unprinted(void)
 static void c_refused(void)
 {
     EngineView v; engine_view(&v);
-    check(v.rec_track < 0 && v.bench_on[1], "A on the deck won't record over a track that's on the bench");
+    check(v.rec_track < 0 && v.bench_on[1], "A on the deck won't record over a track that's on the bench (it offers to print)");
+}
+static void c_deck_printed(void)
+{
+    EngineView v; engine_view(&v);
+    check(v.rec_track < 0 && !v.bench_on[1] && v.undo_track == 1, "A again on the deck: track 2 printed, normal now");
 }
 static double scrub_from;
 static void c_scrub0(void) { EngineView v; engine_view(&v); scrub_from = v.pos; }
@@ -645,6 +650,10 @@ static const Step RUN1[] = {
     { 58.7, K_CHECK, 0, 0, NULL, c_unprinted },
     { 58.9, K_TAP, L_A, 0, NULL, NULL },                 /* A on a benched track: refused */
     { 59.2, K_CHECK, 0, 0, NULL, c_refused },
+    { 59.25, K_TAP, L_A, 0, NULL, NULL },                /* A again: print it */
+    { 59.3, K_CHECK, 0, 0, NULL, c_deck_printed },
+    { 59.32, K_TAP, L_X, 0, NULL, NULL },                /* X: the backwards loop is back */
+    { 59.36, K_CHECK, 0, 0, NULL, c_unprinted },
     { 59.4, K_TABS, 1, 0, NULL, NULL },                  /* BENCH */
     { 59.6, K_STICK, SDL_CONTROLLER_AXIS_LEFTY, -1.0, NULL, NULL },   /* left stick up */
     { 60.0, K_CHECK, 0, 0, NULL, c_bent },

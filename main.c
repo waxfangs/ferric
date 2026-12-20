@@ -562,6 +562,7 @@ static void setup_change(int dir)
 /* ---------- asking before something big ---------- */
 enum { C_NONE, C_BOUNCE, C_CLEAR, C_ERASE, C_PRINT, C_MIX, C_QUIT, C_RECEIVE };
 static int confirm_what, confirm_btn;
+static int print_trk;   /* the track a confirmed PRINT lays down */
 static double confirm_t;
 static char confirm_text[96];
 
@@ -574,6 +575,13 @@ static void ask(int what, int btn, const char *fmt, ...)
     confirm_what = what; confirm_btn = btn; confirm_t = clock_now();
 }
 
+/* a track changed on the BENCH can't be recorded on or edited: offer to print it, one more press */
+static void offer_print(int t, int btn, const char *bname)
+{
+    print_trk = t;
+    ask(C_PRINT, btn, "TRACK %d IS CHANGED ON THE BENCH. %s AGAIN PRINTS IT", t + 1, bname);
+}
+
 static void do_confirmed(void)
 {
     int w = confirm_what;
@@ -582,7 +590,7 @@ static void do_confirmed(void)
         if (engine_bounce(sel)) say("BOUNCED ONTO TRACK %d (X TO UNDO)", sel + 1);
         else say("NOTHING ELSE IS PLAYING TO BOUNCE");
     } else if (w == C_PRINT) {
-        if (engine_bench_print(sel)) say("PRINTED ONTO TRACK %d (X ON THE DECK TO UNDO)", sel + 1);
+        if (engine_bench_print(print_trk)) say(tab == TAB_BENCH ? "PRINTED ONTO TRACK %d (X UNDOES)" : "PRINTED ONTO TRACK %d: IT'S NORMAL NOW (X UNDOES)", print_trk + 1);
         else say("NOTHING TO PRINT");
     } else if (w == C_CLEAR) {
         engine_clear(sel);
@@ -758,7 +766,7 @@ static void dmenu_do(int m)
         if (v.loop_stage != 2) { say("SET A LOOP FIRST (START, THEN START AGAIN): IT MARKS WHAT TO %s", m == D_COPY ? "COPY" : "CUT"); break; }
         if (!v.used[sel]) { say("TRACK %d IS EMPTY", sel + 1); break; }
         long n = m == D_COPY ? engine_copy(sel, v.loop_in, v.loop_out) : engine_cut(sel, v.loop_in, v.loop_out);
-        if (n == -2) say("TRACK %d IS CHANGED ON THE BENCH: Y THERE MAKES IT NORMAL", sel + 1);
+        if (n == -2) offer_print(sel, B_A, "A");
         else if (n <= 0) say("NOTHING THERE TO %s", m == D_COPY ? "COPY" : "CUT");
         else if (m == D_COPY) say("COPIED %.1f S OF TRACK %d: PASTE IT ANYWHERE, ON ANY TAPE", n / r, sel + 1);
         else say("CUT %.1f S FROM TRACK %d (X UNDOES)", n / r, sel + 1);
@@ -767,7 +775,7 @@ static void dmenu_do(int m)
     case D_PASTE: {
         if (!v.clip_len) { say("NOTHING COPIED YET: COPY OR CUT A LOOP FIRST"); break; }
         long n = engine_paste(sel, (long)snap(v.pos));
-        if (n == -2) say("TRACK %d IS CHANGED ON THE BENCH: Y THERE MAKES IT NORMAL", sel + 1);
+        if (n == -2) offer_print(sel, B_A, "A");
         else if (n > 0) say("PASTED %.1f S %sTRACK %d (X UNDOES)", n / r, rec_mode == MODE_ADD ? "ON TOP OF " : "ONTO ", sel + 1);
         nlog("paste %ld on track %d", n, sel + 1);
     } break;
@@ -826,7 +834,7 @@ static void choose_track(int dir)
     EngineView v; engine_view(&v);
     sel = (sel + (dir > 0 ? 1 : NTRK - 1)) % NTRK; mark();
     if (v.armed >= 0) {   /* the arm goes with the chosen track */
-        if (v.bench_on[sel] || (pair_in && v.bench_on[sel ^ 1])) { engine_arm(-1); say("TRACK %d IS CHANGED ON THE BENCH: NOT ARMED", sel + 1); }
+        if (v.bench_on[sel] || (pair_in && v.bench_on[sel ^ 1])) { engine_arm(-1); say("TRACK %d IS CHANGED ON THE BENCH: NOT ARMED (A PRINTS IT)", sel + 1); }
         else { engine_arm(sel); say("%s ARMED", trk_name(sel)); }
     }
 }
@@ -840,7 +848,7 @@ static void repeatable(int b)
     }
     if (tab == TAB_DECK) {
         if (b == B_LEFT || b == B_RIGHT) {
-            float nv = v.vol[sel] + (b == B_LEFT ? 0.025f : -0.025f);   /* Left turns it up, Right down */
+            float nv = v.vol[sel] + (b == B_RIGHT ? 0.025f : -0.025f);   /* Right turns it up, Left down */
             nv = nv < 0.f ? 0.f : nv > 1.25f ? 1.25f : nv;
             engine_set_vol(sel, nv);
             if (nv < 0.001f) say("TRACK %d LEVEL OFF", sel + 1);
@@ -848,6 +856,16 @@ static void repeatable(int b)
         }
     } else if (tab == TAB_SETUP && (b == B_LEFT || b == B_RIGHT) &&
                (setup_row == S_GAIN || setup_row == S_TRIGGER || setup_row == S_TEMPO || setup_row == S_LATENCY || setup_row == S_KEEP || setup_row == S_LEVEL)) setup_change(b == B_RIGHT ? 1 : -1);
+}
+
+/* X on the DECK or the BENCH: undo the last thing, again to redo */
+static void undo_redo(const EngineView *pv)
+{
+    EngineView v = *pv;
+    if (!v.can_undo) { say("NOTHING TO UNDO YET"); return; }
+    engine_undo();
+    if (v.undo_track2 >= 0) say("%s %s ON TRACKS %d+%d", v.undo_is_redo ? "REDONE:" : "UNDONE:", v.undo_what, (v.undo_track < v.undo_track2 ? v.undo_track : v.undo_track2) + 1, (v.undo_track > v.undo_track2 ? v.undo_track : v.undo_track2) + 1);
+    else say("%s %s ON TRACK %d", v.undo_is_redo ? "REDONE:" : "UNDONE:", v.undo_what, v.undo_track + 1);
 }
 
 static void tab_press(int b, double now)
@@ -866,7 +884,7 @@ static void tab_press(int b, double now)
                 nlog("take done on track %d at %.2f s", sel + 1, v.pos / acfg.rate);
                 break;
             }
-            if (v.bench_on[sel] || (pair_in && v.bench_on[sel ^ 1])) { say("TRACK %d IS CHANGED ON THE BENCH: Y THERE MAKES IT NORMAL", (v.bench_on[sel] ? sel : sel ^ 1) + 1); break; }
+            if (v.bench_on[sel] || (pair_in && v.bench_on[sel ^ 1])) { offer_print(v.bench_on[sel] ? sel : sel ^ 1, B_A, "A"); break; }
             if (rec_wait && as.in_ok && v.rec_track < 0) {
                 if (v.armed == sel) { engine_arm(-1); say("%s NOT ARMED", trk_name(sel)); }
                 else { engine_arm(sel); say("%s ARMED: YOUR FIRST NOTE STARTS THE TAKE", trk_name(sel)); }
@@ -878,12 +896,7 @@ static void tab_press(int b, double now)
             engine_punch(sel);
             nlog("%s track %d at %.2f s (latency %ld)", v.rec_track == sel ? "punch out" : "punch in", sel + 1, v.pos / acfg.rate, cur_latency);
         } break;
-        case B_X:
-            if (!v.can_undo) { say("NOTHING TO UNDO YET"); break; }
-            engine_undo();
-            if (v.undo_track2 >= 0) say("%s %s ON TRACKS %d+%d", v.undo_is_redo ? "REDONE:" : "UNDONE:", v.undo_what, (v.undo_track < v.undo_track2 ? v.undo_track : v.undo_track2) + 1, (v.undo_track > v.undo_track2 ? v.undo_track : v.undo_track2) + 1);
-            else say("%s %s ON TRACK %d", v.undo_is_redo ? "REDONE:" : "UNDONE:", v.undo_what, v.undo_track + 1);
-            break;
+        case B_X: undo_redo(&v); break;
         case B_Y: y_on_deck = 1; break;   /* tap: mute, hold: alone (see held_buttons and release) */
         case B_R3:   /* click the right stick: zoom in around the playhead, again: the whole tape */
             if (zoom_t > 1.05f) { zoom_t = 1.f; say("THE WHOLE TAPE"); }
@@ -916,6 +929,7 @@ static void tab_press(int b, double now)
             s.rev = s.rev ? 0 : 1; engine_bench_set(sel, &s);
             say("TRACK %d %s", sel + 1, s.rev ? "BACKWARDS" : "FORWARDS");
             break;
+        case B_X: undo_redo(&v); break;
         case B_Y:   /* back to plain tape */
             if (!s.on) { say("TRACK %d IS ALREADY NORMAL", sel + 1); break; }
             memset(&s, 0, sizeof(s)); engine_bench_set(sel, &s);
@@ -923,6 +937,7 @@ static void tab_press(int b, double now)
             break;
         case B_START:
             if (!s.on) { say("TRACK %d IS NORMAL: NOTHING TO PRINT", sel + 1); break; }
+            print_trk = sel;
             ask(C_PRINT, B_START, v.loop_stage == 2 ? "PRINT TRACK %d INTO THE DECK LOOP? START AGAIN" : "PRINT TRACK %d ONTO THE TAPE? START AGAIN", sel + 1);
             break;
         default: break;
@@ -976,7 +991,7 @@ static void tab_press(int b, double now)
                 long got = store_import(wavs[wav_sel], sel, (long)v2.pos);
                 if (got > 0) say("ON TRACK %d: %.1f S (X ON THE DECK UNDOES)", sel + 1, (double)got / acfg.rate);
                 else if (got == -1) say("CAN'T READ THAT KIND OF FILE: WAV OR AIFF ONLY");
-                else if (got == -2) say("TRACK %d IS CHANGED ON THE BENCH: Y THERE MAKES IT NORMAL", sel + 1);
+                else if (got == -2) offer_print(sel, B_A, "A");
                 else say("CAN'T READ THAT WAV");
                 nlog("brought in %s onto track %d: %ld", wavs[wav_sel], sel + 1, got);
             }

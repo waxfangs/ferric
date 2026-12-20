@@ -999,7 +999,7 @@ static const GLine G_BENCH[] = {
     { "LEFT/RIGHT", "SLOWER / FASTER (STOPS AT X0.5, X1, X2)" },
     { "A", "REVERSE THE TAPE" },
     { "Y", "BACK TO NORMAL" },
-    { "START", "PRINT IT ONTO THE TAPE (X ON THE DECK UNDOES)" },
+    { "START", "PRINT IT ONTO THE TAPE (X UNDOES)" },
     { "LEFT STICK", "UP/DOWN BENDS THE SPEED, LET GO: BACK" }, { NULL, NULL } };
 static const GLine G_SHELF[] = {
     { "A", "PUT THE TAPE IN THE DECK.  HOLD: LISTEN" },
@@ -1023,7 +1023,7 @@ static void guide(const UiState *u)
             { "ONCE", "SETUP > MEASURE LATENCY, SO YOUR OVERDUBS LINE UP" },
             { "", "" },
             { "UP/DOWN", "CHOOSE A TRACK (1-4)" },
-            { "LEFT/RIGHT", "TRACK LEVEL: LEFT UP, RIGHT DOWN" },
+            { "LEFT/RIGHT", "TRACK LEVEL: RIGHT UP, LEFT DOWN" },
             { "A", "" },
             { "B", "PLAY / STOP. ARMED: PLAY ALONG. TAKES REWIND WHEN DONE" },
             { "X", "UNDO THE LAST THING (AGAIN TO REDO)" },

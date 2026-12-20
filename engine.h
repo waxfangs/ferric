@@ -60,7 +60,6 @@ typedef struct {
     int bench_on[NTRK];
     double bench_src[NTRK]; /* where on the tape each benched track is reading */
     float bench_phase[NTRK];/* 0..1 round its own loop */
-    int outrec;             /* what you hear is being taped to a file */
     int previewing;         /* a quick listen from the shelf is playing */
     float bend[NTRK];       /* the left stick's bend on each bench loop, semitones */
 } EngineView;
@@ -132,10 +131,6 @@ int  engine_bench_print(int trk);   /* lay it onto the track (the whole tape, or
 /* the left stick: bend one bench loop's speed by up to 3 semitones, on top of its
  * setting (never saved, never printed). Any other track goes back to unbent. */
 void engine_bend(int trk, float semi);
-
-/* taping what you hear: the output, as heard, into a ring the main thread empties */
-void engine_outrec(int on);
-int  engine_outrec_take(int16_t *lr, int max);  /* stereo frames waiting, up to max */
 
 /* a quick listen from the shelf: plays lr (stereo) in place of the tape; NULL stops (with a fade) */
 void engine_preview(const float *lr, long frames);

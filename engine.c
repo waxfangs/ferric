@@ -103,12 +103,6 @@ static double r_bph[NTRK];
 static int u_has_bench;
 static BenchSet u_bench;
 
-/* taping what you hear */
-#define OR_N (1 << 18)              /* frames, about five seconds */
-static int16_t *orbuf;
-static unsigned or_w, or_r;
-static int or_on;
-
 /* a quick listen */
 static const float *pv_buf;
 static long pv_n, pv_p;
@@ -148,8 +142,7 @@ int engine_init(int rate, int max_minutes)
     }
     UB = calloc((size_t)CAP + 2, sizeof(int16_t));
     UB2 = calloc((size_t)CAP + 2, sizeof(int16_t));
-    orbuf = calloc((size_t)OR_N * 2, sizeof(int16_t));
-    if (!UB || !UB2 || !orbuf) return 0;
+    if (!UB || !UB2) return 0;
     gains();
     return 1;
 }
@@ -543,14 +536,6 @@ void engine_process(float *l, float *r, int n)
             }
         }
         l[i] = fmaxf(-1.f, fminf(1.f, ol + ck)); r[i] = fmaxf(-1.f, fminf(1.f, orr + ck));   /* the click rides on top: keep it all in range */
-        if (or_on) {   /* taping what you hear */
-            if (or_w - __atomic_load_n(&or_r, __ATOMIC_ACQUIRE) < OR_N) {
-                unsigned k = (or_w & (OR_N - 1)) * 2;
-                orbuf[k] = (int16_t)lrintf(fmaxf(-1.f, fminf(1.f, ol)) * 32767.f);
-                orbuf[k + 1] = (int16_t)lrintf(fmaxf(-1.f, fminf(1.f, orr)) * 32767.f);
-                __atomic_store_n(&or_w, or_w + 1, __ATOMIC_RELEASE);
-            }
-        }
     }
 
     float k = expf(-(float)n / (0.3f * (float)RATE));
@@ -976,7 +961,6 @@ void engine_view(EngineView *v)
             v->bench_phase[t] = (float)(bph[t] / L);
         }
     }
-    v->outrec = or_on;
     v->previewing = pv_tgt > 0.f;
     for (int t = 0; t < NTRK; t++) v->bend[t] = bend[t];
     unlock();
@@ -1164,22 +1148,6 @@ void engine_bend(int t, float semi)
     memset(bend, 0, sizeof(bend));
     if (t >= 0 && t < NTRK) bend[t] = fminf(3.f, fmaxf(-3.f, semi));
     unlock();
-}
-
-void engine_outrec(int on)
-{
-    lock();
-    if (on && !or_on) __atomic_store_n(&or_r, __atomic_load_n(&or_w, __ATOMIC_ACQUIRE), __ATOMIC_RELEASE);
-    or_on = on;
-    unlock();
-}
-int engine_outrec_take(int16_t *lr, int max)
-{
-    unsigned r = __atomic_load_n(&or_r, __ATOMIC_RELAXED), w = __atomic_load_n(&or_w, __ATOMIC_ACQUIRE);
-    int n = 0;
-    while (r != w && n < max) { unsigned k = (r & (OR_N - 1)) * 2; lr[2 * n] = orbuf[k]; lr[2 * n + 1] = orbuf[k + 1]; r++; n++; }
-    __atomic_store_n(&or_r, r, __ATOMIC_RELEASE);
-    return n;
 }
 
 void engine_preview(const float *lr, long frames)

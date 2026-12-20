@@ -23,8 +23,9 @@ until you do, so the cable can't howl.
 EVERYWHERE
 B             play / stop
 L2 / R2       change screen: DECK, BENCH, SHELF, SETUP
-Right stick   push left/right: scrub. On the DECK: click to zoom in around the
-              playhead (again: the whole tape), push up/down to zoom in and out.
+Right stick   push left/right: scrub (a nudge creeps along, all the way winds;
+              let go and it carries on as it was). On the DECK: click to zoom in
+              around the playhead (again: the whole tape), up/down zooms in and out.
 Volume +/-    the Brick's own buttons. Through a USB adapter they turn FERRIC's
               volume (SETUP > LEVEL); through the Brick's jack, the system's.
 MENU          what the buttons do, on whichever screen you're on (Left/Right turns
@@ -33,7 +34,7 @@ To close FERRIC: SETUP > QUIT FERRIC, press A twice (or hold MENU).
 
 DECK
 Up / Down     choose a track (1-4)
-Left / Right  that track's level: Left turns it up, Right turns it down
+Left / Right  that track's level: Right turns it up, Left turns it down
 A             arm that track: the tape waits. Play, and it records from your first
               note. A or B ends the take and the tape goes back to where it began,
               so B plays it back. (Armed with the tape playing, your first note
@@ -59,8 +60,6 @@ SELECT        TAPE TOOLS:
                 CLEAR TRACK n (asks first: A again; X undoes)
 L1 / R1       tap: jump back / forward (start, zero, loop points, end of tape)
               hold: rewind / wind forward
-Right stick   scrub the tape on any screen: a nudge creeps along, all the way
-              winds. Let go and it carries on as it was (playing or stopped).
 Under the meters, the click's tempo shows while the click is on.
 
 BENCH  (slow it down, turn it round)
@@ -73,11 +72,13 @@ Left / Right  slower / faster (hold to go further). Pitch moves with speed, like
 A             reverse the tape, right where it is
 Y             back to normal
 START         print it onto the track (press twice): along the whole tape, or
-              into the deck loop if one is on. X on the DECK undoes it.
+              into the deck loop if one is on. X undoes it.
+X             undo the last thing, as on the DECK
 Left stick    up / down bends the speed and pitch, up to 3 semitones, like
               pressing on the reel. Let go and it springs back.
 L1 on the DECK (back to the start) lines the loops up again. A changed track
-can't be recorded on: print it, or Y makes it normal.
+can't be recorded on or edited: on the DECK, A (pressed twice) prints it first,
+or Y here makes it normal.
 
 SHELF
 D-pad         browse your tapes       L1 / R1   a page at a time
@@ -90,6 +91,9 @@ SELECT        more: COPY THIS TAPE (try something wild on the copy), MIX IT DOWN
 START         delete the tape for good (press twice; there's no undo)
 
 SETUP also has
+INPUT GAIN    how loud your synth comes in: loud on the IN meter, but not red.
+HEAR THE INPUT  your synth through the Brick: ALWAYS, WHILE RECORDING or OFF.
+OUTPUT        the USB adapter or the Brick's own jack. LEVEL: the overall volume.
 SOUND STARTS A TAKE AT  how loud the first sound has to be. Set it just above
               the hiss you see on the IN meter when nothing plays (the red line).
 INPUTS        ONE, or TWO: the left input onto the chosen track and the right onto
